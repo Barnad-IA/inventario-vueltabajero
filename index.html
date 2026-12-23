@@ -55,7 +55,13 @@
             <input id="email" name="email" type="email" autocomplete="username" placeholder="usuario@vueltabajero.co" required>
           </label>
           <label class="field">Contraseña
-            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="••••••••••••" required>
+            <div style="position:relative;display:flex;align-items:center">
+              <input id="password" name="password" type="password" autocomplete="current-password" placeholder="••••••••••••" required style="width:100%;padding-right:46px">
+              <button type="button" id="btn-toggle-pass" aria-label="Mostrar u ocultar contraseña" style="position:absolute;right:6px;background:transparent;border:0;color:#94a3b8;padding:8px;cursor:pointer;display:grid;place-items:center">
+                <svg id="eye-open" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg id="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
+              </button>
+            </div>
           </label>
           <div id="login-err" class="notice bad" hidden></div>
           <button type="submit" class="btn primary" id="btn-submit" style="width:100%;min-height:46px;font-size:.95rem">Iniciar sesión →</button>
@@ -88,6 +94,17 @@
     const passEl = document.getElementById('password')
     const errEl = document.getElementById('login-err')
     const btn = document.getElementById('btn-submit')
+
+    const togglePassBtn = document.getElementById('btn-toggle-pass')
+    const eyeOpen = document.getElementById('eye-open')
+    const eyeOff = document.getElementById('eye-off')
+    togglePassBtn.onclick = () => {
+      const showing = passEl.type === 'text'
+      passEl.type = showing ? 'password' : 'text'
+      eyeOpen.hidden = !showing
+      eyeOff.hidden = showing
+      togglePassBtn.style.color = showing ? '#94a3b8' : '#ffd31a'
+    }
 
     document.getElementById('login-form').onsubmit = async e => {
       e.preventDefault()
