@@ -11,6 +11,7 @@
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
 import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES } from './store.js'
 import { uploadProofToStorage } from './auth.js'
+import { haptic, sendCriticalAlert } from './notifications.js'
 
 const stockStatus = (val, min, warn) => {
   if (val == null) return 'unknown'
@@ -419,6 +420,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     const parsed = parseStrictQty(data.qty)
     if (!parsed.ok || parsed.value < 1) throw new Error('Ingresa un número entero positivo (1 o mayor).')
     const kind = locked ? presetKind : data.kind
+    let alertInfo = null
     mutate((raw, { uid, nowIso }) => {
       raw.moves.unshift({
         id: uid('mv'),
@@ -431,8 +433,32 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
         user: view.me.id,
         reason: data.reason.trim()
       })
+      if (kind === 'damage' || kind === 'gift') {
+        const st = raw.stock[locationId]?.[data.product]
+        const p = raw.products.find(x => x.id === data.product)
+        if (st && p) {
+          st.qty = Math.max(0, st.qty - parsed.value)
+          st.at = nowIso()
+          const sh = raw.shifts.find(x => x.id === shiftId)
+          if (sh?.lines[data.product]?.final != null) {
+            sh.lines[data.product].final = Math.max(0, sh.lines[data.product].final - parsed.value)
+          }
+          if (st.qty <= p.min) {
+            const site = SITES.find(s => s.id === locationId)
+            alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
+          }
+        }
+      }
     })
+    haptic(30)
     toast(`${kindLabels[kind] || 'Novedad'} registrada`)
+    if (alertInfo) {
+      sendCriticalAlert({
+        title: `⚠️ Stock crítico · ${alertInfo.site}`,
+        body: `${alertInfo.product} bajó a ${alertInfo.qty} uds (mínimo ${alertInfo.min}).`,
+        tag: `vb-crit-${data.product}`
+      })
+    }
     rerender()
   }, 'Registrar')
 }
@@ -1272,6 +1298,7 @@ export function renderSheetView(ctx) {
           <select id="sheet-shift" aria-label="Jornada">
             ${locShifts.map(sh => `<option value="${esc(sh.id)}" ${sh.id === shift?.id ? 'selected' : ''}>${dateShort(sh.date)} · ${sh.status === 'open' ? 'En curso' : 'Cerrada'}</option>`).join('')}
           </select>
+          ${editable ? `<button type="button" class="btn ok-btn" id="btn-quick-count">⚡ Conteo rápido</button>` : ''}
           ${editable ? `<button type="button" class="btn primary" id="btn-add-move">${icon('plus', 16)} Registrar novedad</button>` : ''}
         </div>
       </div>
@@ -1326,6 +1353,11 @@ export function renderSheetView(ctx) {
           <div class="metric"><span>Saldo esperado</span><strong class="money">${money(s.expectedCollection)}</strong><small>Sin acceso a costos internos</small></div>
         </div>
 
+        <div class="between" style="margin-bottom:4px">
+          <input type="search" id="sheet-search" class="search-input" placeholder="🔎 Buscar producto (ej: corona, old parr, agua)..." value="${esc(uiState.sheetQuery || '')}">
+          <span class="small muted">Usa <strong>− / +</strong> o escribe el conteo final</span>
+        </div>
+
         <div class="table-wrap">
           <table>
             <thead>
@@ -1343,7 +1375,7 @@ export function renderSheetView(ctx) {
               </tr>
             </thead>
             <tbody>
-              ${s.sheet.map(r => {
+              ${s.sheet.filter(r => !uiState.sheetQuery || r.name.toLowerCase().includes(uiState.sheetQuery.toLowerCase()) || r.category.toLowerCase().includes(uiState.sheetQuery.toLowerCase())).map(r => {
                 const st = stockStatus(r.final, r.min, r.warn)
                 const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
                 const entradas = r.in + r.buy + r.transferIn
@@ -1361,7 +1393,11 @@ export function renderSheetView(ctx) {
                   <td class="right"><strong>${fmt(r.total)}</strong></td>
                   <td class="right">
                     ${editable
-                      ? `<input type="text" inputmode="numeric" class="inline-num" data-final-prod="${esc(r.product)}" value="${r.final ?? ''}">`
+                      ? `<div class="stepper">
+                          <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|-1" aria-label="Restar 1">−</button>
+                          <input type="text" inputmode="numeric" class="inline-num" data-final-prod="${esc(r.product)}" value="${r.final ?? ''}">
+                          <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|1" aria-label="Sumar 1">+</button>
+                        </div>`
                       : `<strong class="${cls}">${fmt(r.final)}</strong>`}
                   </td>
                   <td>
@@ -1402,6 +1438,109 @@ export function bindSheetEvents(ctx) {
   if (locEl) locEl.onchange = e => { uiState.location = e.target.value; uiState.shiftId = null; rerender() }
   if (shEl) shEl.onchange = e => { uiState.shiftId = e.target.value; rerender() }
 
+  const searchEl = document.getElementById('sheet-search')
+  if (searchEl) {
+    searchEl.oninput = e => {
+      uiState.sheetQuery = e.target.value
+      const pos = searchEl.selectionStart
+      rerender()
+      const next = document.getElementById('sheet-search')
+      if (next) { next.focus(); next.setSelectionRange(pos, pos) }
+    }
+  }
+
+  const updateFinalQty = (prodId, val) => {
+    let alertInfo = null
+    mutate((raw, { nowIso }) => {
+      const sh = raw.shifts.find(x => x.id === uiState.shiftId)
+      if (!sh) return
+      sh.lines[prodId].final = val
+      sh.lines[prodId].at = nowIso()
+      if (val != null && raw.stock[sh.location]?.[prodId]) {
+        raw.stock[sh.location][prodId].qty = val
+        raw.stock[sh.location][prodId].at = nowIso()
+        const p = raw.products.find(x => x.id === prodId)
+        if (p && val <= p.min) {
+          const site = SITES.find(s => s.id === sh.location)
+          alertInfo = { site: site?.name || sh.location, product: p.name, qty: val, min: p.min }
+        }
+      }
+    })
+    if (alertInfo) {
+      sendCriticalAlert({
+        title: `⚠️ Stock crítico · ${alertInfo.site}`,
+        body: `${alertInfo.product} quedó en ${alertInfo.qty} uds (mínimo ${alertInfo.min}).`,
+        tag: `vb-crit-${prodId}`
+      })
+    }
+  }
+
+  document.querySelectorAll('[data-step-prod]').forEach(btn => {
+    btn.onclick = () => {
+      const [prodId, deltaStr] = btn.dataset.stepProd.split('|')
+      const delta = parseInt(deltaStr, 10)
+      const shift = view.shifts.find(x => x.id === uiState.shiftId)
+      const cur = Number(shift?.lines[prodId]?.final ?? 0)
+      const next = Math.max(0, cur + delta)
+      haptic(20)
+      updateFinalQty(prodId, next)
+      rerender()
+    }
+  })
+
+  // Modo Conteo Rápido (1 producto a la vez con foto grande)
+  const qcBtn = document.getElementById('btn-quick-count')
+  if (qcBtn) {
+    qcBtn.onclick = () => {
+      const shift = view.shifts.find(x => x.id === uiState.shiftId)
+      if (!shift) return
+      const rows = shift.summary.sheet
+      let idx = 0
+      const mountQC = () => {
+        const r = rows[idx]
+        const latestSh = view.shifts.find(x => x.id === uiState.shiftId)
+        const curVal = Number(latestSh?.lines[r.product]?.final ?? r.final ?? 0)
+        const dlg = modal(`⚡ Conteo rápido (${idx + 1} / ${rows.length})`, `
+          <div class="stack">
+            <div class="qc-card">
+              ${r.image ? `<img class="qc-img" src="../assets/productos/${esc(r.image)}" alt="${esc(r.name)}">` : ''}
+              <div>
+                <span class="tag info">${esc(r.category)}</span>
+                <h2 style="font-size:1.35rem;margin-top:6px">${esc(r.name)}</h2>
+                <p class="small muted">Inicial: <strong>${fmt(r.initial)}</strong> · Disponible: <strong>${fmt(r.total)}</strong></p>
+              </div>
+              <div class="row" style="justify-content:center;gap:16px">
+                <button type="button" class="step-btn big" id="qc-minus">−</button>
+                <div class="qc-num" id="qc-val">${fmt(curVal)}</div>
+                <button type="button" class="step-btn big" id="qc-plus">+</button>
+              </div>
+              <div class="small muted">Conteo final físico en barra</div>
+            </div>
+            <div class="between">
+              <button type="button" class="btn ghost" id="qc-prev" ${idx === 0 ? 'disabled' : ''}>← Anterior</button>
+              <button type="button" class="btn primary" id="qc-next">${idx === rows.length - 1 ? 'Finalizar conteo ✓' : 'Siguiente →'}</button>
+            </div>
+          </div>`)
+        let localVal = curVal
+        const syncLocal = n => {
+          localVal = Math.max(0, n)
+          haptic(20)
+          dlg.querySelector('#qc-val').textContent = fmt(localVal)
+          updateFinalQty(r.product, localVal)
+          r.final = localVal
+        }
+        dlg.querySelector('#qc-minus').onclick = () => syncLocal(localVal - 1)
+        dlg.querySelector('#qc-plus').onclick = () => syncLocal(localVal + 1)
+        dlg.querySelector('#qc-prev').onclick = () => { if (idx > 0) { idx--; mountQC() } }
+        dlg.querySelector('#qc-next').onclick = () => {
+          if (idx < rows.length - 1) { idx++; mountQC() }
+          else { dlg.close(); toast('Conteo rápido guardado'); rerender() }
+        }
+      }
+      mountQC()
+    }
+  }
+
   document.querySelectorAll('[data-final-prod]').forEach(inp => {
     inp.onchange = () => {
       const parsed = parseStrictQty(inp.value)
@@ -1411,17 +1550,7 @@ export function bindSheetEvents(ctx) {
       }
       inp.classList.remove('input-invalid')
       const val = parsed.empty ? null : parsed.value
-      const prodId = inp.dataset.finalProd
-      mutate((raw, { nowIso }) => {
-        const sh = raw.shifts.find(x => x.id === uiState.shiftId)
-        if (!sh) return
-        sh.lines[prodId].final = val
-        sh.lines[prodId].at = nowIso()
-        if (val != null && raw.stock[sh.location]?.[prodId]) {
-          raw.stock[sh.location][prodId].qty = val
-          raw.stock[sh.location][prodId].at = nowIso()
-        }
-      })
+      updateFinalQty(inp.dataset.finalProd, val)
       toast('Conteo de cierre actualizado')
       rerender()
     }
@@ -2145,7 +2274,11 @@ export function renderAccountingView(ctx) {
 export function renderCatalogView(ctx) {
   const { view, uiState } = ctx
   const catFilter = uiState.catalogCat || 'Todas'
-  const list = view.products.filter(p => catFilter === 'Todas' || p.category === catFilter)
+  const q = (uiState.catalogQuery || '').trim().toLowerCase()
+  const list = view.products.filter(p =>
+    (catFilter === 'Todas' || p.category === catFilter) &&
+    (!q || p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q) || (p.subcat || '').toLowerCase().includes(q))
+  )
   return `
     <div class="stack">
       <div class="between">
@@ -2153,8 +2286,11 @@ export function renderCatalogView(ctx) {
           <h1>Catálogo con costos y margen unitario</h1>
           <p class="muted small">${list.length} productos mostrados (de ${view.products.length} activos).</p>
         </div>
-        <div class="bar-pills">
-          ${['Todas', ...view.categories].map(c => `<button type="button" class="bar-pill ${catFilter === c ? 'active' : ''}" data-cat-filter="${esc(c)}">${esc(c)}</button>`).join('')}
+        <div class="row">
+          <input type="search" id="catalog-search" class="search-input" placeholder="🔎 Buscar en catálogo..." value="${esc(uiState.catalogQuery || '')}">
+          <div class="bar-pills">
+            ${['Todas', ...view.categories].map(c => `<button type="button" class="bar-pill ${catFilter === c ? 'active' : ''}" data-cat-filter="${esc(c)}">${esc(c)}</button>`).join('')}
+          </div>
         </div>
       </div>
 
@@ -2193,6 +2329,16 @@ export function bindCatalogEvents(ctx) {
   document.querySelectorAll('[data-cat-filter]').forEach(btn => {
     btn.onclick = () => { uiState.catalogCat = btn.dataset.catFilter; rerender() }
   })
+  const search = document.getElementById('catalog-search')
+  if (search) {
+    search.oninput = e => {
+      uiState.catalogQuery = e.target.value
+      const pos = search.selectionStart
+      rerender()
+      const next = document.getElementById('catalog-search')
+      if (next) { next.focus(); next.setSelectionRange(pos, pos) }
+    }
+  }
 }
 
 export function bindAccountingEvents(ctx) {

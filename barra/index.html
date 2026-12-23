@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090c14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="../manifest.json">
+  <link rel="apple-touch-icon" href="../assets/logos/01_las_delicias_vueltabajero.png">
   <title>Jefe de Barra · Inventario Grupo Vueltabajero</title>
   <link rel="icon" href="../assets/logos/01_las_delicias_vueltabajero.png">
   <link rel="stylesheet" href="../shared/base.css">
@@ -14,9 +17,9 @@
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module">
-    import { requireAuth, logout } from '../shared/auth.js'
+    import { requireAuth } from '../shared/auth.js'
     import { getScopedView, loadRawState, syncFromSupabase, ROLES } from '../shared/store.js'
-    import { renderTopbar } from '../shared/ui.js'
+    import { renderTopbar, bindTopbarTools } from '../shared/ui.js'
     import {
       renderBoardView, bindBoardEvents,
       renderSheetView, bindSheetEvents,
@@ -69,7 +72,7 @@
             activeTab: uiState.tab
           }) + `<main class="shell">${content}</main>`
 
-        document.querySelector('[data-logout-btn]').onclick = () => logout('../index.html')
+        bindTopbarTools(render)
         document.querySelectorAll('[data-tab]').forEach(btn => {
           btn.onclick = () => {
             uiState.tab = btn.dataset.tab

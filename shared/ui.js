@@ -1,6 +1,5 @@
-/* =====================================================================
-   Utilidades UI compartidas — Inventario Grupo Vueltabajero
-   ===================================================================== */
+import { logout, hasPinConfigured, saveDevicePin, lockSessionWithPin } from './auth.js'
+import { initPWA, isStandalone, triggerInstallPWA, notificationsStatus, requestAlertsPermission, sendCriticalAlert } from './notifications.js'
 
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -100,11 +99,14 @@ export function formModal(title, fieldsHtml, onSave, submitText = 'Guardar', wid
 export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, extraRight = '' }) {
   document.documentElement.style.setProperty('--role-color', roleColor)
   const initial = (userName || '?').trim()[0]?.toUpperCase() || '?'
+  const alertState = notificationsStatus()
+  const pinSet = hasPinConfigured()
+  const showInstall = !isStandalone()
   return `
     <header class="topbar-wrap">
       <div class="shell topbar">
         <div class="row" style="gap:14px">
-          <a class="brand" href="../index.html" title="Volver al portal de perfiles">
+          <a class="brand" href="../index.html" title="Inicio">
             <span class="brand-mark">${icon('boxes', 26)}</span>
             <span class="wordmark"><small>Grupo</small>Vueltabajero</span>
           </a>
@@ -118,8 +120,15 @@ export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, 
               ${t.badge ? `<span class="counter">${t.badge}</span>` : ''}
             </button>`).join('')}
         </nav>
-        <div class="row" style="gap:8px;flex-wrap:nowrap">
+        <div class="row" style="gap:6px;flex-wrap:nowrap">
           ${extraRight}
+          ${showInstall ? `<button type="button" class="btn sm" data-install-pwa title="Instalar como app en este celular">Instalar App</button>` : ''}
+          <button type="button" class="btn sm ${alertState === 'granted' ? 'ok-btn' : ''}" data-alerts-btn title="${alertState === 'granted' ? 'Alertas activas · clic para probar' : 'Activar alertas con sonido y vibración'}">
+            ${alertState === 'granted' ? '🔔 Alertas OK' : '🔔 Alertas'}
+          </button>
+          <button type="button" class="btn sm ghost" data-pin-btn title="${pinSet ? 'Bloquear con PIN de 4 dígitos' : 'Configurar PIN rápido de 4 dígitos'}">
+            ${pinSet ? '🔒 PIN' : 'Crear PIN'}
+          </button>
           <span class="profile-chip" title="${esc(userName)}">
             <span class="avatar">${esc(initial)}</span>
             <span>${esc(userName.split(' ')[0])}</span>
@@ -128,6 +137,53 @@ export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, 
         </div>
       </div>
     </header>`
+}
+
+export function bindTopbarTools(rerender) {
+  initPWA()
+  const instBtn = document.querySelector('[data-install-pwa]')
+  if (instBtn) instBtn.onclick = () => triggerInstallPWA()
+
+  const alertBtn = document.querySelector('[data-alerts-btn]')
+  if (alertBtn) {
+    alertBtn.onclick = async () => {
+      if (notificationsStatus() === 'granted') {
+        await sendCriticalAlert({
+          title: '⚠️ Prueba de Stock Crítico · Vueltabajero',
+          body: 'Así sonará y vibrará tu celular cuando una sede baje del mínimo.',
+          tag: 'vb-test-alert'
+        })
+        toast('Alerta de prueba enviada (sonido + vibración)')
+      } else {
+        await requestAlertsPermission()
+        rerender?.()
+      }
+    }
+  }
+
+  const pinBtn = document.querySelector('[data-pin-btn]')
+  if (pinBtn) {
+    pinBtn.onclick = () => {
+      if (hasPinConfigured()) {
+        lockSessionWithPin('../index.html')
+      } else {
+        formModal('Crear PIN rápido de 4 dígitos', `
+          <div class="notice full">Con tu PIN podrás entrar en menos de 1 segundo sin volver a escribir tu correo ni contraseña en este celular.</div>
+          <label class="field">PIN (4 números)<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="\\d{4}" placeholder="••••" required></label>
+          <label class="field">Repetir PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" pattern="\\d{4}" placeholder="••••" required></label>
+        `, async data => {
+          if (!/^\d{4}$/.test(data.pin)) throw new Error('El PIN debe tener exactamente 4 números.')
+          if (data.pin !== data.pin2) throw new Error('Los dos PIN no coinciden.')
+          await saveDevicePin(data.pin)
+          toast('PIN de 4 dígitos activado en este celular')
+          rerender?.()
+        }, 'Guardar PIN')
+      }
+    }
+  }
+
+  const outBtn = document.querySelector('[data-logout-btn]')
+  if (outBtn) outBtn.onclick = () => logout('../index.html')
 }
 
 export function bottleSvg(idx) {

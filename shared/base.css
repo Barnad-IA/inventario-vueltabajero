@@ -822,3 +822,100 @@ tr.clickable-row:hover { background: rgba(56, 189, 248, .08); }
   .novelty-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .closure-cards, .dest-logo-grid { grid-template-columns: 1fr; }
 }
+
+/* 4-digit PIN pad (Nightclub high-contrast ergonomic keypad) */
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  margin: 14px 0 20px;
+}
+.pin-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  background: transparent;
+  transition: all .14s;
+}
+.pin-dot.filled {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.15);
+  box-shadow: 0 0 12px rgba(255, 211, 26, .45);
+}
+.pin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  max-width: 280px;
+  margin: 0 auto;
+}
+.pin-key {
+  height: 64px;
+  border-radius: 16px;
+  background: #141c2c;
+  border: 1px solid rgba(255,255,255,.16);
+  color: #fff;
+  font-size: 1.55rem;
+  font-weight: 850;
+  display: grid;
+  place-items: center;
+  touch-action: manipulation;
+  transition: background .12s, transform .08s;
+}
+.pin-key:active { transform: scale(.94); background: var(--accent); color: #090c14; }
+.pin-key.muted-key { font-size: 1rem; font-weight: 700; color: var(--muted); background: transparent; }
+
+/* Tactile - / + quantity stepper */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.step-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #1a2438;
+  border: 1px solid rgba(255,255,255,.18);
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  touch-action: manipulation;
+}
+.step-btn:active { background: var(--accent); color: #090c14; transform: scale(.94); }
+.step-btn.big { width: 58px; height: 58px; font-size: 1.7rem; border-radius: 16px; }
+
+/* Quick Count Mode (1 bottle at a time) */
+.qc-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.qc-img {
+  height: 150px;
+  width: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 24px rgba(0,0,0,.55));
+}
+.qc-num {
+  font-size: 2.6rem;
+  font-weight: 900;
+  min-width: 90px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.search-input {
+  min-width: 220px;
+  flex: 1;
+  max-width: 340px;
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Inventario · Grupo Vueltabajero",
+  "short_name": "Vueltabajero",
+  "description": "Control de inventario, entregas, traslados, hojas de cierre y cuadre de barras del Grupo Vueltabajero.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#090c14",
+  "theme_color": "#090c14",
+  "lang": "es-CO",
+  "icons": [
+    {
+      "src": "/assets/logos/01_las_delicias_vueltabajero.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/logos/01_las_delicias_vueltabajero.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

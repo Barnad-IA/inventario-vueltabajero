@@ -103,6 +103,7 @@ export async function loginWithPassword(email, password) {
 export async function logout(redirectTo = '../index.html') {
   const s = getStoredSession()
   saveSession(null)
+  clearDevicePin()
   if (s?.access_token) {
     authFetch('logout', {}, s.access_token).catch(() => {})
   }
@@ -110,6 +111,10 @@ export async function logout(redirectTo = '../index.html') {
 }
 
 export async function requireAuth(expectedRole) {
+  if (isPinLocked()) {
+    window.location.replace('../index.html')
+    return null
+  }
   const token = await getValidAccessToken()
   if (!token) {
     window.location.replace('../index.html')
@@ -156,4 +161,53 @@ export async function uploadProofToStorage(file, siteId) {
   if (!sign.ok) return null
   const j = await sign.json().catch(() => null)
   return j?.signedURL ? `${url}/storage/v1${j.signedURL}` : null
+}
+
+/* ---------- ACCESO RÁPIDO POR PIN DE 4 DÍGITOS (POR DISPOSITIVO) ---------- */
+const PIN_KEY = 'vb_inv_pin_hash'
+const PIN_LOCK_KEY = 'vb_inv_pin_locked'
+
+async function sha256(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function hasPinConfigured() {
+  return !!localStorage.getItem(PIN_KEY)
+}
+
+export async function saveDevicePin(pin4) {
+  if (!/^\d{4}$/.test(String(pin4))) throw new Error('El PIN debe ser de 4 números exactos.')
+  const prof = getStoredProfile()
+  const hash = await sha256(`vb-pin:${prof?.id || 'user'}:${pin4}`)
+  localStorage.setItem(PIN_KEY, hash)
+  localStorage.removeItem(PIN_LOCK_KEY)
+}
+
+export async function verifyDevicePin(pin4) {
+  const stored = localStorage.getItem(PIN_KEY)
+  if (!stored) return false
+  const prof = getStoredProfile()
+  const hash = await sha256(`vb-pin:${prof?.id || 'user'}:${pin4}`)
+  if (hash === stored) {
+    localStorage.removeItem(PIN_LOCK_KEY)
+    return true
+  }
+  return false
+}
+
+export function clearDevicePin() {
+  localStorage.removeItem(PIN_KEY)
+  localStorage.removeItem(PIN_LOCK_KEY)
+}
+
+export function lockSessionWithPin(redirectTo = '../index.html') {
+  if (hasPinConfigured()) {
+    localStorage.setItem(PIN_LOCK_KEY, '1')
+    window.location.replace(redirectTo)
+  }
+}
+
+export function isPinLocked() {
+  return hasPinConfigured() && localStorage.getItem(PIN_LOCK_KEY) === '1'
 }

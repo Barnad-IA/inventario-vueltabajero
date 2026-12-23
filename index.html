@@ -4,13 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090c14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Vueltabajero">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./assets/logos/01_las_delicias_vueltabajero.png">
   <title>Iniciar sesión · Inventario Grupo Vueltabajero</title>
   <link rel="icon" href="./assets/logos/01_las_delicias_vueltabajero.png">
   <link rel="stylesheet" href="./shared/base.css">
   <style>
-    .login-wrap { max-width: 460px; margin: clamp(28px, 6vh, 64px) auto; }
+    .login-wrap { max-width: 460px; margin: clamp(24px, 5vh, 56px) auto; }
     .login-card { padding: 28px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0,0,0,.45); }
-    .demo-accounts { margin-top: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 12px 14px; }
+    .demo-accounts { margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 12px 14px; }
     .demo-accounts summary { cursor: pointer; font-weight: 700; font-size: .83rem; color: var(--muted); }
     .demo-acc-list { display: grid; gap: 6px; margin-top: 10px; }
     .demo-acc-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.02); font-size: .8rem; width: 100%; }
@@ -35,12 +40,43 @@
         </div>
       </div>
 
-      <section class="login-card stack">
-        <div>
-          <span class="tag ok" style="margin-bottom:8px">Supabase Auth · Activo</span>
-          <h1 style="font-size:1.55rem">Ingreso al Inventario</h1>
-          <p class="small muted" style="margin-top:4px">Entra con tu correo y contraseña. El sistema te llevará automáticamente al panel de tu perfil y sede.</p>
+      <!-- MODO PIN RÁPIDO DE 4 DÍGITOS (cuando ya inició sesión en este celular) -->
+      <section class="login-card stack" id="pin-view" hidden>
+        <div style="text-align:center">
+          <span class="tag ok">Acceso rápido con PIN</span>
+          <h1 style="font-size:1.45rem;margin-top:8px" id="pin-user-name">Hola</h1>
+          <p class="small muted">Digita tu PIN de 4 dígitos para entrar enseguida.</p>
         </div>
+        <div class="pin-dots" id="pin-dots">
+          <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
+        </div>
+        <div id="pin-err" class="notice bad" style="text-align:center" hidden>PIN incorrecto. Intenta de nuevo.</div>
+        <div class="pin-grid" id="pin-grid">
+          <button type="button" class="pin-key" data-k="1">1</button>
+          <button type="button" class="pin-key" data-k="2">2</button>
+          <button type="button" class="pin-key" data-k="3">3</button>
+          <button type="button" class="pin-key" data-k="4">4</button>
+          <button type="button" class="pin-key" data-k="5">5</button>
+          <button type="button" class="pin-key" data-k="6">6</button>
+          <button type="button" class="pin-key" data-k="7">7</button>
+          <button type="button" class="pin-key" data-k="8">8</button>
+          <button type="button" class="pin-key" data-k="9">9</button>
+          <button type="button" class="pin-key muted-key" id="pin-switch">Otra cuenta</button>
+          <button type="button" class="pin-key" data-k="0">0</button>
+          <button type="button" class="pin-key muted-key" id="pin-del">⌫</button>
+        </div>
+      </section>
+
+      <!-- MODO CORREO Y CONTRASEÑA -->
+      <section class="login-card stack" id="email-view">
+        <div class="between">
+          <div>
+            <span class="tag ok" style="margin-bottom:8px">Supabase Auth · Activo</span>
+            <h1 style="font-size:1.55rem">Ingreso al Inventario</h1>
+          </div>
+          <button type="button" class="btn sm" id="btn-install-login" data-install-pwa>Instalar App</button>
+        </div>
+        <p class="small muted">Entra con tu correo y contraseña. Luego podrás activar tu <strong>PIN de 4 dígitos</strong> para entrar en 1 segundo.</p>
 
         <form id="login-form" class="stack" style="gap:14px">
           <label class="field">Correo electrónico
@@ -72,18 +108,71 @@
 
   <div id="toast" hidden></div>
   <script type="module">
-    import { loginWithPassword, getValidAccessToken, fetchMyProfile, ROLE_ROUTES } from './shared/auth.js'
+    import {
+      loginWithPassword, getValidAccessToken, fetchMyProfile, getStoredProfile,
+      hasPinConfigured, verifyDevicePin, isPinLocked, logout, ROLE_ROUTES
+    } from './shared/auth.js'
+    import { initPWA, isStandalone, triggerInstallPWA, haptic } from './shared/notifications.js'
 
-    // Si ya tiene sesión vigente, redirigir automáticamente a su perfil
+    initPWA()
+    const instBtn = document.getElementById('btn-install-login')
+    if (isStandalone()) instBtn.hidden = true
+    instBtn.onclick = () => triggerInstallPWA()
+
+    const pinView = document.getElementById('pin-view')
+    const emailView = document.getElementById('email-view')
+    const pinDots = [...document.querySelectorAll('#pin-dots .pin-dot')]
+    const pinErr = document.getElementById('pin-err')
+    let pinBuffer = ''
+    let activeProfile = null
+
+    function updateDots() {
+      pinDots.forEach((d, i) => d.classList.toggle('filled', i < pinBuffer.length))
+    }
+
     async function checkExisting() {
       const token = await getValidAccessToken()
       if (!token) return
-      const profile = await fetchMyProfile(token)
-      if (profile && ROLE_ROUTES[profile.role]) {
-        window.location.replace(`./${ROLE_ROUTES[profile.role]}index.html`)
+      const profile = await fetchMyProfile(token) || getStoredProfile()
+      if (!profile || !ROLE_ROUTES[profile.role]) return
+      activeProfile = profile
+      if (hasPinConfigured() && isPinLocked()) {
+        document.getElementById('pin-user-name').textContent = `Hola, ${profile.full_name}`
+        emailView.hidden = true
+        pinView.hidden = false
+        return
       }
+      window.location.replace(`./${ROLE_ROUTES[profile.role]}index.html`)
     }
     checkExisting()
+
+    document.querySelectorAll('#pin-grid [data-k]').forEach(btn => {
+      btn.onclick = async () => {
+        if (pinBuffer.length >= 4) return
+        haptic(20)
+        pinErr.hidden = true
+        pinBuffer += btn.dataset.k
+        updateDots()
+        if (pinBuffer.length === 4) {
+          const ok = await verifyDevicePin(pinBuffer)
+          if (ok && activeProfile) {
+            haptic([40, 30, 60])
+            window.location.replace(`./${ROLE_ROUTES[activeProfile.role]}index.html`)
+          } else {
+            haptic([120, 60, 120])
+            pinErr.hidden = false
+            pinBuffer = ''
+            updateDots()
+          }
+        }
+      }
+    })
+    document.getElementById('pin-del').onclick = () => {
+      haptic(15)
+      pinBuffer = pinBuffer.slice(0, -1)
+      updateDots()
+    }
+    document.getElementById('pin-switch').onclick = () => logout('./index.html')
 
     const emailEl = document.getElementById('email')
     const passEl = document.getElementById('password')
