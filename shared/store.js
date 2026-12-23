@@ -167,7 +167,7 @@ function createSeedState() {
     { id: 'u-maria', name: 'María', login: 'maria', role: 'bar', active: true, locations: ['las-delicias'] },
     { id: 'u-carlos', name: 'Carlos', login: 'carlos', role: 'bar', active: true, locations: ['el-centro'] },
     { id: 'u-andrea', name: 'Andrea', login: 'andrea', role: 'bar', active: true, locations: ['mi-hermano-y-yo'] },
-    { id: 'u-luis', name: 'Luis', login: 'luis', role: 'bar', active: true, locations: ['el-patiecito'] }
+    { id: 'u-luis', name: 'Hamilton Tardecilla', login: 'hamilton', role: 'bar', active: true, locations: ['el-patiecito'] }
   ]
 
   const locations = [
