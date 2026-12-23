@@ -60,20 +60,6 @@
           <div id="login-err" class="notice bad" hidden></div>
           <button type="submit" class="btn primary" id="btn-submit" style="width:100%;min-height:46px;font-size:.95rem">Iniciar sesión →</button>
         </form>
-
-        <details class="demo-accounts">
-          <summary>Cuentas de prueba habilitadas (clic para rellenar)</summary>
-          <div class="demo-acc-list">
-            <button type="button" class="demo-acc-btn" data-fill="jose@vueltabajero.co"><span><strong>José</strong> · Administrador</span><code>jose@vueltabajero.co</code></button>
-            <button type="button" class="demo-acc-btn" data-fill="dayana@vueltabajero.co"><span><strong>Dayana</strong> · Propietaria</span><code>dayana@vueltabajero.co</code></button>
-            <button type="button" class="demo-acc-btn" data-fill="david@vueltabajero.co"><span><strong>David</strong> · Contador</span><code>david@vueltabajero.co</code></button>
-            <button type="button" class="demo-acc-btn" data-fill="maria@vueltabajero.co"><span><strong>María</strong> · Barra Las Delicias</span><code>maria@vueltabajero.co</code></button>
-            <button type="button" class="demo-acc-btn" data-fill="carlos@vueltabajero.co"><span><strong>Carlos</strong> · Barra El Centro</span><code>carlos@vueltabajero.co</code></button>
-            <button type="button" class="demo-acc-btn" data-fill="andrea@vueltabajero.co"><span><strong>Andrea</strong> · Mi Hermano y Yo</span><code>andrea@vueltabajero.co</code></button>
-            <button type="button" class="demo-acc-btn" data-fill="310735399hamilton@gmail.com"><span><strong>Hamilton Tardecilla</strong> · El Patiecito Retro</span><code>310735399hamilton@gmail.com</code></button>
-          </div>
-          <div class="small muted" style="margin-top:8px">Clave temporal de prueba: <code>Vueltabajero2026!</code></div>
-        </details>
       </section>
     </div>
   </main>
@@ -102,14 +88,6 @@
     const passEl = document.getElementById('password')
     const errEl = document.getElementById('login-err')
     const btn = document.getElementById('btn-submit')
-
-    document.querySelectorAll('[data-fill]').forEach(b => {
-      b.onclick = () => {
-        emailEl.value = b.dataset.fill
-        passEl.value = 'Vueltabajero2026!'
-        errEl.hidden = true
-      }
-    })
 
     document.getElementById('login-form').onsubmit = async e => {
       e.preventDefault()
