@@ -18,8 +18,7 @@
         <span class="wordmark"><small>Grupo</small>Vueltabajero</span>
       </a>
       <div class="row">
-        <span class="tag warn">Vista previa · Demo local</span>
-        <span class="tag info">Listo para Supabase</span>
+        <span class="tag ok">Conectado a Supabase · En vivo</span>
         <button type="button" class="btn sm ghost" id="btn-reset-demo">Reiniciar datos demo</button>
       </div>
     </div>
@@ -138,20 +137,21 @@
           <h3>Datos compartidos entre las 4 páginas</h3>
           <p class="small muted">Cualquier cambio que hagas en un perfil (por ejemplo, declarar una remesa desde <strong>Jefe de Barra</strong> o solicitar un traslado) aparece inmediatamente al abrir <strong>Propietaria</strong>, <strong>Administrador</strong> o <strong>Contador</strong>.</p>
         </div>
-        <span class="tag ok" id="live-status">Sincronización local activa</span>
+        <span class="tag ok" id="live-status">Sincronizado con Supabase</span>
       </div>
     </section>
   </main>
 
   <div id="toast" hidden></div>
   <script type="module">
-    import { resetDemoState, loadRawState } from './shared/store.js'
+    import { resetDemoState, loadRawState, syncFromSupabase } from './shared/store.js'
     import { toast } from './shared/ui.js'
 
     loadRawState()
+    syncFromSupabase()
     document.getElementById('btn-reset-demo').onclick = () => {
       resetDemoState()
-      toast('Datos de demostración reiniciados en las 4 sedes')
+      toast('Datos de demostración reiniciados en las 4 sedes (sincronizando con Supabase)')
     }
   </script>
 </body>

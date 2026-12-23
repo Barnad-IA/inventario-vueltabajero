@@ -14,7 +14,7 @@
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module">
-    import { getScopedView, ROLES } from '../shared/store.js'
+    import { getScopedView, syncFromSupabase, ROLES } from '../shared/store.js'
     import { renderTopbar } from '../shared/ui.js'
     import {
       renderAccountingView, bindAccountingEvents,
@@ -74,6 +74,8 @@
     }
 
     render()
+    syncFromSupabase(render)
+    setInterval(() => { if (!document.getElementById('dialog')?.open) syncFromSupabase(render) }, 15000)
   </script>
 </body>
 </html>

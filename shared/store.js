@@ -428,9 +428,46 @@ export function loadRawState() {
   return seeded
 }
 
+async function supaRpc(fn, body = {}) {
+  const { url, anonKey } = INV_CONFIG.supabase
+  if (INV_CONFIG.mode !== 'supabase' || !url || !anonKey) return null
+  const r = await fetch(`${url}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  })
+  if (!r.ok) return null
+  return r.json().catch(() => null)
+}
+
+let syncTimer = null
+export function syncFromSupabase(onUpdated) {
+  if (INV_CONFIG.mode !== 'supabase' || !INV_CONFIG.supabase.url) return Promise.resolve(false)
+  return supaRpc('get_live_state').then(remote => {
+    if (remote && remote.version === 7 && remote.products && remote.shifts) {
+      const local = loadRawState()
+      if (!local.updatedAt || remote.updatedAt > local.updatedAt) {
+        localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(remote))
+        onUpdated?.()
+        return true
+      }
+    } else if (!remote) {
+      // Primera vez en la nube: subir semilla inicial
+      supaRpc('save_live_state', { p_payload: loadRawState() }).catch(() => {})
+    }
+    return false
+  }).catch(() => false)
+}
+
 export function saveRawState(state) {
   state.updatedAt = nowIso()
   localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(state))
+  if (INV_CONFIG.mode === 'supabase' && INV_CONFIG.supabase.url) {
+    clearTimeout(syncTimer)
+    syncTimer = setTimeout(() => {
+      supaRpc('save_live_state', { p_payload: state }).catch(() => {})
+    }, 250)
+  }
 }
 
 export function resetDemoState() {

@@ -1,15 +1,13 @@
 /* =====================================================================
    Configuración de conexión — Inventario Grupo Vueltabajero
-   Proyecto Supabase independiente (desde cero).
-   Cuando crees el proyecto nuevo en Supabase, pega aquí su Project URL
-   y su clave anon public, y cambia mode a 'supabase'.
+   Proyecto Supabase independiente: inventario-vueltabajero
    ===================================================================== */
 
 export const INV_CONFIG = {
-  mode: 'demo', // 'demo' | 'supabase'
+  mode: 'supabase', // 'supabase' | 'demo'
   supabase: {
-    url: '',     // Ej: https://xxxxxxxx.supabase.co
-    anonKey: ''  // Clave anon public del proyecto nuevo
+    url: 'https://jijbxrbrtrmbcfhhzezu.supabase.co',
+    anonKey: 'sb_publishable_3i8zT7mig8qwZWopcCY0Bw_h0mQHpWX'
   },
   storageKey: 'vb_inventario_demo_v3'
 }
