@@ -78,31 +78,45 @@ function openDeliveryModal(view, siteId, rerender) {
   const site = view.sites.find(s => s.id === siteId)
   if (!site) return
   let activeCat = 'Todas'
+  let searchQ = ''
   let step = 'edit' // 'edit' | 'confirm'
   const draftRaw = {} // guarda el texto exacto digitado para detectar negativos/letras
   let draftNote = ''
 
+  const DEL_FILTERS = ['Todas', 'Cervezas', 'Licores Nacionales', 'Whisky', 'Licores', 'Hidratación']
+  const matchesFilter = (p, cat) => {
+    if (cat === 'Todas') return true
+    if (cat === 'Licores Nacionales') return p.subcat === 'Ron' || p.subcat === 'Aguardiente'
+    if (cat === 'Whisky') return p.subcat === 'Whisky'
+    return p.category === cat
+  }
+  const matchesSearch = (p, q) => {
+    if (!q) return true
+    const t = q.toLowerCase()
+    return p.name.toLowerCase().includes(t) || (p.subcat || '').toLowerCase().includes(t) || p.category.toLowerCase().includes(t)
+  }
+
   const invalidIds = () => Object.keys(draftRaw).filter(id => !parseStrictQty(draftRaw[id]).ok)
   const selectedItems = () => view.products
+    .filter(p => p.active)
     .map(p => ({ p, parsed: parseStrictQty(draftRaw[p.id]) }))
     .filter(x => x.parsed.ok && x.parsed.value > 0)
     .map(x => ({ p: x.p, qty: x.parsed.value }))
 
   const renderEditStep = () => {
-    const prods = view.products.filter(p => p.active && (activeCat === 'Todas' || p.category === activeCat))
+    const prods = view.products.filter(p => p.active && matchesFilter(p, activeCat) && matchesSearch(p, searchQ))
     const chosen = selectedItems()
     const totalUds = chosen.reduce((a, x) => a + x.qty, 0)
     return `
       <div class="stack">
         <div class="between">
-          <p class="small muted">Marca las cantidades que entregas a <strong style="color:${site.color}">${esc(site.name)}</strong>. Puedes saltar entre categorías sin perder lo que ya marcaste.</p>
+          <p class="small muted">Marca las cantidades que entregas a <strong style="color:${site.color}">${esc(site.name)}</strong>. Puedes buscar o saltar entre categorías sin perder lo que marcaste.</p>
           <span class="tag ${chosen.length ? 'ok' : ''}" id="del-live-pill">${chosen.length} prod. · ${fmt(totalUds)} uds</span>
         </div>
+        <input type="search" id="del-search-input" class="search-input" style="max-width:100%" placeholder="🔎 Buscar producto por nombre (ej: águila, buchanan, old parr, agua)..." value="${esc(searchQ)}">
         <div class="bar-pills">
-          ${['Todas', ...view.categories].map(c => {
-            const countInCat = c === 'Todas'
-              ? chosen.length
-              : chosen.filter(x => x.p.category === c).length
+          ${DEL_FILTERS.map(c => {
+            const countInCat = chosen.filter(x => matchesFilter(x.p, c)).length
             return `<button type="button" class="bar-pill ${activeCat === c ? 'active' : ''}" data-del-cat="${esc(c)}">${esc(c)}${countInCat ? ` (${countInCat})` : ''}</button>`
           }).join('')}
         </div>
@@ -186,6 +200,16 @@ function openDeliveryModal(view, siteId, rerender) {
     if (step === 'edit') {
       dlg.querySelector('[data-close-del]').onclick = () => dlg.close()
       dlg.querySelector('#del-note-input').oninput = e => { draftNote = e.target.value }
+      const delSearch = dlg.querySelector('#del-search-input')
+      if (delSearch) {
+        delSearch.oninput = e => {
+          searchQ = e.target.value
+          const pos = delSearch.selectionStart
+          mount()
+          const nextEl = document.getElementById('del-search-input')
+          if (nextEl) { nextEl.focus(); try { nextEl.setSelectionRange(pos, pos) } catch {} }
+        }
+      }
       dlg.querySelectorAll('[data-draft-qty]').forEach(inp => {
         inp.oninput = () => {
           const id = inp.dataset.draftQty
@@ -419,82 +443,182 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     gift: 'Cortesía',
     in: 'Entrada adicional (E.A.)'
   }
-  const kindField = locked
-    ? `<input type="hidden" name="kind" value="${esc(presetKind)}">
-       <div class="field"><span class="small muted">Tipo seleccionado</span><div><span class="tag info">${esc(kindLabels[presetKind] || presetKind)}</span></div></div>`
-    : `<label class="field">Tipo de novedad
-        <select name="kind" required>
-          <option value="buy" ${presetKind === 'buy' ? 'selected' : ''}>Recompra</option>
-          <option value="damage" ${presetKind === 'damage' ? 'selected' : ''}>Daño</option>
-          <option value="gift" ${presetKind === 'gift' ? 'selected' : ''}>Cortesía</option>
-          <option value="in" ${presetKind === 'in' ? 'selected' : ''}>Entrada adicional (E.A.)</option>
-        </select>
-      </label>`
-
-  formModal(`Registrar ${kindLabels[presetKind] || 'novedad'}`, `
-    <label class="field full">Producto
-      <select name="product" required>
-        ${view.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
-      </select>
-    </label>
-    ${kindField}
-    <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="1" required></label>
-    <label class="field full">Motivo / observación<input name="reason" placeholder="Ej: Autorizado por Dayana / botella rota en barra" required></label>
-  `, data => {
-    const parsed = parseStrictQty(data.qty)
-    if (!parsed.ok || parsed.value < 1) throw new Error('Ingresa un número entero positivo (1 o mayor).')
-    const kind = locked ? presetKind : data.kind
-    let alertInfo = null
-    let stockErr = ''
-    mutate((raw, { uid, nowIso }) => {
-      if (kind === 'damage' || kind === 'gift') {
-        const avail = getLiveBarQty(raw, locationId, data.product)
-        if (parsed.value > avail) {
-          const pName = raw.products.find(x => x.id === data.product)?.name || data.product
-          stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${pName}. No puedes registrar ${fmt(parsed.value)} uds de ${kindLabels[kind]}.`
-          return
-        }
-      }
-      raw.moves.unshift({
-        id: uid('mv'),
-        location: locationId,
-        product: data.product,
-        shift: shiftId,
-        kind,
-        qty: parsed.value,
-        at: nowIso(),
-        user: view.me.id,
-        reason: data.reason.trim()
-      })
-      if (kind === 'damage' || kind === 'gift') {
-        const st = raw.stock[locationId]?.[data.product]
-        const p = raw.products.find(x => x.id === data.product)
-        if (st && p) {
-          st.qty = Math.max(0, st.qty - parsed.value)
-          st.at = nowIso()
-          const sh = raw.shifts.find(x => x.id === shiftId)
-          if (sh?.lines[data.product]?.final != null) {
-            sh.lines[data.product].final = Math.max(0, sh.lines[data.product].final - parsed.value)
-          }
-          if (st.qty <= p.min) {
-            const site = SITES.find(s => s.id === locationId)
-            alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
-          }
-        }
-      }
-    })
-    if (stockErr) throw new Error(stockErr)
-    haptic(30)
-    toast(`${kindLabels[kind] || 'Novedad'} registrada`)
-    if (alertInfo) {
-      sendCriticalAlert({
-        title: `⚠️ Stock crítico · ${alertInfo.site}`,
-        body: `${alertInfo.product} bajó a ${alertInfo.qty} uds (mínimo ${alertInfo.min}).`,
-        tag: `vb-crit-${data.product}`
-      })
+  const activeProds = view.products.filter(p => p.active)
+  const renderKindExtras = k => {
+    if (k === 'damage') {
+      return `
+        <label class="field full">📸 Foto obligatoria del daño (botella rota o cerveza partida)
+          <input name="proof" type="file" accept="image/*" capture="environment" required>
+        </label>`
     }
-    rerender()
-  }, 'Registrar')
+    if (k === 'buy') {
+      return `
+        <label class="field">Costo unitario de recompra (COP)
+          <input name="unitCost" type="text" inputmode="numeric" placeholder="Ej: 45000" required>
+        </label>
+        <label class="field">Pagado desde
+          <select name="source">
+            <option value="cash">Efectivo de caja</option>
+            <option value="account">Cuenta de barra</option>
+          </select>
+        </label>
+        <div class="notice full small">La recompra suma al inventario con <strong>costo independiente</strong> (no altera el costo estándar del catálogo) y se refleja automáticamente en el cuadre de caja.</div>`
+    }
+    return ''
+  }
+
+  let currentKind = presetKind || 'buy'
+  const buildBody = () => {
+    const kindField = locked
+      ? `<input type="hidden" name="kind" value="${esc(currentKind)}">
+         <div class="field"><span class="small muted">Tipo seleccionado</span><div><span class="tag info">${esc(kindLabels[currentKind] || currentKind)}</span></div></div>`
+      : `<label class="field">Tipo de novedad
+          <select name="kind" id="qm-kind-select" required>
+            <option value="buy" ${currentKind === 'buy' ? 'selected' : ''}>Recompra</option>
+            <option value="damage" ${currentKind === 'damage' ? 'selected' : ''}>Daño</option>
+            <option value="gift" ${currentKind === 'gift' ? 'selected' : ''}>Cortesía</option>
+            <option value="in" ${currentKind === 'in' ? 'selected' : ''}>Entrada adicional (E.A.)</option>
+          </select>
+        </label>`
+    const reasonRequired = currentKind !== 'damage'
+    return `
+      <form id="quick-move-form" class="stack">
+        <div class="grid2">
+          <label class="field full">Producto
+            <select name="product" required>
+              ${activeProds.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
+            </select>
+          </label>
+          ${kindField}
+          <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="1" required></label>
+          ${renderKindExtras(currentKind)}
+          <label class="field full">Comentario / motivo ${reasonRequired ? '' : '(opcional)'}
+            <input name="reason" placeholder="${currentKind === 'damage' ? 'Opcional · Ej: Botella partida en servicio' : 'Ej: Autorizado por Dayana / compra emergencia'}" ${reasonRequired ? 'required' : ''}>
+          </label>
+        </div>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" data-cancel-qm>Cancelar</button>
+          <button type="submit" class="btn primary">Registrar</button>
+        </div>
+      </form>`
+  }
+
+  const mountQm = () => {
+    const dlg = modal(`Registrar ${kindLabels[currentKind] || 'novedad'}`, buildBody())
+    dlg.querySelector('[data-cancel-qm]').onclick = () => dlg.close()
+    const kindSel = dlg.querySelector('#qm-kind-select')
+    if (kindSel) {
+      kindSel.onchange = e => { currentKind = e.target.value; mountQm() }
+    }
+    dlg.querySelector('#quick-move-form').onsubmit = async e => {
+      e.preventDefault()
+      const form = e.currentTarget
+      const fd = new FormData(form)
+      const parsed = parseStrictQty(fd.get('qty'))
+      if (!parsed.ok || parsed.value < 1) return toast('Ingresa un número entero positivo (1 o mayor).', true)
+      const kind = locked ? presetKind : String(fd.get('kind'))
+      const prodId = String(fd.get('product'))
+      const reason = String(fd.get('reason') || '').trim() || (kind === 'damage' ? 'Daño reportado con foto' : 'Novedad en turno')
+
+      let proofUrl = null
+      if (kind === 'damage') {
+        const file = form.proof?.files?.[0]
+        if (!file) return toast('Debes tomar o adjuntar la foto obligatoria del daño.', true)
+        const btn = form.querySelector('[type=submit]')
+        if (btn) { btn.disabled = true; btn.textContent = 'Subiendo foto…' }
+        const remoteUrl = await uploadProofToStorage(file, locationId).catch(() => null)
+        proofUrl = remoteUrl || await readFileAsDataURL(file).catch(() => null)
+      }
+
+      let unitCost = null
+      let source = 'cash'
+      if (kind === 'buy') {
+        const pCost = parseStrictQty(fd.get('unitCost'))
+        if (!pCost.ok || pCost.value <= 0) return toast('Ingresa un costo unitario válido de recompra (mayor a 0).', true)
+        unitCost = pCost.value
+        source = String(fd.get('source') || 'cash')
+      }
+
+      let alertInfo = null
+      let stockErr = ''
+      mutate((raw, { uid, nowIso }) => {
+        if (kind === 'damage' || kind === 'gift') {
+          const avail = getLiveBarQty(raw, locationId, prodId)
+          if (parsed.value > avail) {
+            const pName = raw.products.find(x => x.id === prodId)?.name || prodId
+            stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${pName}. No puedes registrar ${fmt(parsed.value)} uds de ${kindLabels[kind]}.`
+            return
+          }
+        }
+        const totalCost = unitCost != null ? unitCost * parsed.value : null
+        raw.moves.unshift({
+          id: uid('mv'),
+          location: locationId,
+          product: prodId,
+          shift: shiftId,
+          kind,
+          qty: parsed.value,
+          unitCost,
+          totalCost,
+          proofImage: proofUrl,
+          at: nowIso(),
+          user: view.me.id,
+          reason
+        })
+        const st = raw.stock[locationId]?.[prodId]
+        const p = raw.products.find(x => x.id === prodId)
+        const sh = raw.shifts.find(x => x.id === shiftId)
+        if (kind === 'damage' || kind === 'gift') {
+          if (st && p) {
+            st.qty = Math.max(0, st.qty - parsed.value)
+            st.at = nowIso()
+            if (sh?.lines[prodId]?.final != null) {
+              sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final - parsed.value)
+            }
+            if (st.qty <= p.min) {
+              const site = SITES.find(s => s.id === locationId)
+              alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
+            }
+          }
+        } else if (kind === 'buy' || kind === 'in') {
+          if (st) { st.qty = Math.max(0, st.qty + parsed.value); st.at = nowIso() }
+          if (sh?.lines[prodId]?.final != null) {
+            sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final + parsed.value)
+          }
+          if (kind === 'buy' && sh && totalCost) {
+            sh.cash.recompras ??= []
+            sh.cash.recompras.push({
+              id: uid('rec'),
+              product: prodId,
+              productName: p?.name || prodId,
+              qty: parsed.value,
+              unitCost,
+              amount: totalCost,
+              source,
+              reason,
+              at: nowIso(),
+              by: view.me.name
+            })
+          }
+        }
+      })
+      if (stockErr) return toast(stockErr, true)
+      dlg.close()
+      haptic(30)
+      toast(kind === 'buy'
+        ? `Recompra registrada (${fmt(parsed.value)} uds × ${money(unitCost)} = ${money(unitCost * parsed.value)})`
+        : `${kindLabels[kind] || 'Novedad'} registrada`)
+      if (alertInfo) {
+        sendCriticalAlert({
+          title: `⚠️ Stock crítico · ${alertInfo.site}`,
+          body: `${alertInfo.product} bajó a ${alertInfo.qty} uds (mínimo ${alertInfo.min}).`,
+          tag: `vb-crit-${prodId}`
+        })
+      }
+      rerender()
+    }
+  }
+  mountQm()
 }
 
 function openSendTransferModal(view, rerender) {
@@ -1045,7 +1169,6 @@ export function renderBoardView(ctx) {
             <div class="venue-wide-brand">
               <img src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
               <div style="min-width:0">
-                <div class="eyebrow" style="color:${site.color}">${esc(site.concept)}</div>
                 <h1 style="margin-top:2px">${esc(site.name)}</h1>
                 <div class="row small muted" style="gap:8px;margin-top:4px">
                   <span class="status-dot live"><i></i> Jornada ${dateShort(activeBizDate)} · Corte 5:00 a. m.</span>
@@ -1125,7 +1248,6 @@ export function renderBoardView(ctx) {
       <article class="venue" style="--brand:${site.color};--back:${site.gradient}">
         ${isAdmin && !needsInitial ? `<button type="button" class="venue-deliver-btn" data-deliver-site="${esc(site.id)}" title="Aportar inventario adicional a ${esc(site.name)}">+</button>` : ''}
         <div class="venue-head">
-          <span>${esc(site.concept)}</span>
           <h2>${esc(site.name)}</h2>
           <img class="venue-logo" src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
         </div>
@@ -1370,7 +1492,6 @@ export function renderSheetView(ctx) {
       return `
         <article class="venue" style="--brand:${site.color};--back:${site.gradient}">
           <div class="venue-head">
-            <span>${esc(site.concept)}</span>
             <h2>${esc(site.name)}</h2>
             <img class="venue-logo" src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
           </div>
@@ -1443,12 +1564,12 @@ export function renderSheetView(ctx) {
           <strong>Revisión semanal simplificada:</strong> aquí solo ves lo que reportó el jefe de barra que quedó al cierre final. Marca <strong>✓</strong> si coincide físicamente o <strong>✕</strong> para anotar la diferencia. El informe completo (entradas, bajas, ventas y costos) está disponible en la pestaña <strong>Informes</strong>.
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap compact-table-wrap">
           <table>
             <thead>
               <tr>
                 <th>Producto</th>
-                <th class="right">Final reportado por barra</th>
+                <th class="right">Final reportado</th>
                 <th class="right">Revisión José (✓ / ✕)</th>
               </tr>
             </thead>
@@ -1457,11 +1578,11 @@ export function renderSheetView(ctx) {
                 const au = audits[r.product]
                 return `<tr>
                   <td>
-                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                    <div class="verify-item-head">
                       ${productVisual(r, view.categories.indexOf(r.category))}
                       <div>
                         <strong>${esc(r.name)}</strong>
-                        <div class="small muted">${esc(r.category)} · ${esc(r.size)}</div>
+                        <div class="small muted">${esc(r.category)}</div>
                         ${au?.check === 'diff' ? `<div class="small bad">José encontró: <strong>${fmt(au.actualQty)}</strong> (${esc(au.note)})</div>` : ''}
                       </div>
                     </div>
@@ -1479,56 +1600,40 @@ export function renderSheetView(ctx) {
           </table>
         </div>
       ` : `
-        <div class="grid4">
-          <div class="metric"><span>Estado</span><strong><span class="tag ${shift.status === 'open' ? 'ok' : ''}">${shift.status === 'open' ? 'Jornada abierta' : 'Cerrada'}</span></strong><small>Responsable: ${esc(view.users.find(u => u.id === shift.user)?.name || '—')}</small></div>
-          <div class="metric highlight"><span>Venta a precio lista</span><strong class="money">${money(s.gross)}</strong><small>${s.sheet.reduce((a, r) => a + (r.sold || 0), 0)} uds vendidas</small></div>
-          <div class="metric"><span>Venta neta</span><strong class="money ok">${money(s.netSales)}</strong><small>Descuentos: ${money(s.discounts)}</small></div>
-          <div class="metric"><span>Saldo esperado</span><strong class="money">${money(s.expectedCollection)}</strong><small>Sin acceso a costos internos</small></div>
-        </div>
-
         <div class="between" style="margin-bottom:4px">
           <input type="search" id="sheet-search" class="search-input" placeholder="🔎 Buscar producto (ej: corona, old parr, agua)..." value="${esc(uiState.sheetQuery || '')}">
-          <span class="small muted">Usa <strong>− / +</strong> o escribe el conteo final</span>
+          <span class="small muted">Digita o usa <strong>− / +</strong> para anotar únicamente cuánto quedó al cierre</span>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap compact-table-wrap">
           <table>
             <thead>
               <tr>
                 <th>Producto</th>
-                <th class="right">Inicial</th>
-                <th class="right">Entradas</th>
-                <th class="right">Bajas</th>
-                <th class="right">Disp.</th>
                 <th class="right">Final (cierre)</th>
                 <th>Conteo</th>
-                <th class="right">Venta</th>
-                <th class="right">Precio</th>
-                <th class="right">Total</th>
               </tr>
             </thead>
             <tbody>
               ${s.sheet.filter(r => !uiState.sheetQuery || r.name.toLowerCase().includes(uiState.sheetQuery.toLowerCase()) || r.category.toLowerCase().includes(uiState.sheetQuery.toLowerCase())).map(r => {
                 const st = stockStatus(r.final, r.min, r.warn)
                 const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
-                const entradas = r.in + r.buy + r.transferIn
-                const bajas = r.transferOut + r.damage + r.gift
                 return `<tr>
                   <td>
-                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                    <div class="verify-item-head">
                       ${productVisual(r, view.categories.indexOf(r.category))}
-                      <div><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.category)} · ${esc(r.size)}</div></div>
+                      <div>
+                        <strong>${esc(r.name)}</strong>
+                        <div class="small muted">${esc(r.category)}</div>
+                        ${r.issue ? `<div class="small bad">Supera disponible (${fmt(r.total)} uds)</div>` : ''}
+                      </div>
                     </div>
                   </td>
-                  <td class="right">${fmt(r.initial)}</td>
-                  <td class="right ${entradas ? 'ok' : 'muted'}">${entradas ? '+' + fmt(entradas) : '0'}</td>
-                  <td class="right ${bajas ? 'bad' : 'muted'}">${bajas ? '-' + fmt(bajas) : '0'}</td>
-                  <td class="right"><strong>${fmt(r.total)}</strong></td>
                   <td class="right">
                     ${editable
                       ? `<div class="stepper">
                           <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|-1" aria-label="Restar 1">−</button>
-                          <input type="text" inputmode="numeric" class="inline-num" data-final-prod="${esc(r.product)}" value="${r.final ?? ''}">
+                          <input type="text" inputmode="numeric" class="inline-num ${r.issue ? 'input-invalid' : ''}" data-final-prod="${esc(r.product)}" value="${r.final ?? ''}">
                           <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|1" aria-label="Sumar 1">+</button>
                         </div>`
                       : `<strong class="${cls}">${fmt(r.final)}</strong>`}
@@ -1541,9 +1646,6 @@ export function renderSheetView(ctx) {
                         </select>`
                       : `<span class="tag">${r.method === 'caps' ? 'Chapitas' : 'Físico'}</span>`}
                   </td>
-                  <td class="right ${r.issue ? 'bad' : ''}"><strong>${fmt(r.sold)}</strong></td>
-                  <td class="right money muted">${money(r.price)}</td>
-                  <td class="right money"><strong>${money(r.amount)}</strong></td>
                 </tr>`
               }).join('')}
             </tbody>
@@ -2292,7 +2394,6 @@ export function renderAccountingView(ctx) {
     return `
       <article class="venue" style="--brand:${site.color};--back:${site.gradient}">
         <div class="venue-head">
-          <span>${esc(site.concept)}</span>
           <h2>${esc(site.name)}</h2>
           <img class="venue-logo" src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
         </div>

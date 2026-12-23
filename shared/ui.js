@@ -35,8 +35,12 @@ export function toast(msg, isError = false) {
     box.id = 'toast'
     box.setAttribute('role', 'status')
     box.setAttribute('aria-live', 'polite')
-    document.body.appendChild(box)
   }
+  // Si hay un <dialog> abierto (Top Layer), montar el toast dentro del dialog para que SIEMPRE salga al frente
+  const openDlg = document.querySelector('dialog[open]')
+  const host = openDlg || document.body
+  if (box.parentElement !== host) host.appendChild(box)
+
   clearTimeout(toastTimer)
   box.className = isError ? 'error' : ''
   box.textContent = msg
@@ -98,6 +102,10 @@ export function formModal(title, fieldsHtml, onSave, submitText = 'Guardar', wid
 
 export function renderTopbar({ roleLabel, tabs, activeTab, roleColor, extraRight = '' }) {
   document.documentElement.style.setProperty('--role-color', roleColor)
+  const primaryTabs = tabs.slice(0, 2)
+  const menuTabs = tabs.slice(2)
+  const activeInMenu = menuTabs.find(t => t.id === activeTab)
+  const menuBadges = menuTabs.reduce((a, t) => a + (Number(t.badge) || 0), 0)
   return `
     <header class="topbar-wrap">
       <div class="shell topbar">
@@ -109,12 +117,26 @@ export function renderTopbar({ roleLabel, tabs, activeTab, roleColor, extraRight
           <span class="role-pill">${esc(roleLabel)}</span>
         </div>
         <nav class="main-nav" aria-label="Secciones del perfil">
-          ${tabs.map(t => `
+          ${primaryTabs.map(t => `
             <button type="button" class="nav-item ${t.id === activeTab ? 'selected' : ''}" data-tab="${esc(t.id)}">
               ${icon(t.icon, 16)}
               <span>${esc(t.label)}</span>
               ${t.badge ? `<span class="counter">${t.badge}</span>` : ''}
             </button>`).join('')}
+          ${menuTabs.length ? `
+            <div class="nav-menu-wrap">
+              <button type="button" class="nav-item ${activeInMenu ? 'selected' : ''}" id="btn-nav-menu" aria-expanded="false">
+                <span>☰ Menú${activeInMenu ? ` · ${esc(activeInMenu.label)}` : ''}</span>
+                ${menuBadges ? `<span class="counter">${menuBadges}</span>` : ''}
+              </button>
+              <div class="nav-menu-panel" id="nav-menu-panel" hidden>
+                ${menuTabs.map(t => `
+                  <button type="button" class="nav-menu-item ${t.id === activeTab ? 'selected' : ''}" data-tab="${esc(t.id)}">
+                    <span class="row" style="gap:8px;flex-wrap:nowrap">${icon(t.icon, 16)}<span>${esc(t.label)}</span></span>
+                    ${t.badge ? `<span class="counter">${t.badge}</span>` : ''}
+                  </button>`).join('')}
+              </div>
+            </div>` : ''}
         </nav>
         ${extraRight ? `<div class="row" style="gap:6px;flex-wrap:nowrap">${extraRight}</div>` : ''}
       </div>
@@ -123,6 +145,22 @@ export function renderTopbar({ roleLabel, tabs, activeTab, roleColor, extraRight
 
 export function bindTopbarTools(rerender) {
   initPWA()
+  const menuBtn = document.getElementById('btn-nav-menu')
+  const menuPanel = document.getElementById('nav-menu-panel')
+  if (menuBtn && menuPanel) {
+    menuBtn.onclick = e => {
+      e.stopPropagation()
+      const open = menuPanel.hidden
+      menuPanel.hidden = !open
+      menuBtn.setAttribute('aria-expanded', String(open))
+    }
+    document.addEventListener('click', () => {
+      if (!menuPanel.hidden) {
+        menuPanel.hidden = true
+        menuBtn.setAttribute('aria-expanded', 'false')
+      }
+    }, { once: true })
+  }
   const instBtn = document.querySelector('[data-install-pwa]')
   if (instBtn) instBtn.onclick = () => triggerInstallPWA()
 

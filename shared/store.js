@@ -177,158 +177,53 @@ function createSeedState() {
   ]
 
   const products = SEED_PRODUCTS.map(([id, name, subcat, category, price, cost, min, warn, box, image], i) => ({
-    id, code: `VB-${String(i + 1).padStart(3, '0')}`, name, size: subcat, subcat, category, price, cost, min, warn, box, image, active: true
+    id, code: `VB-${String(i + 1).padStart(3, '0')}`, name, size: subcat, subcat, category, price, cost, min, warn, box, image,
+    active: id !== 'vb-6' // Michelada oculta por ahora
   }))
 
+  // Estado limpio en 0 para iniciar prueba real en vivo (solo El Patiecito al arranque)
   const stock = {}
   for (const loc of locations) {
     stock[loc.id] = {}
     for (const p of products) {
-      const qty = loc.kind === 'depot' ? p.box * 4 : loc.kind === 'store' ? p.box * 1 : 0
-      stock[loc.id][p.id] = { qty, at: nowIso() }
+      stock[loc.id][p.id] = { qty: 0, at: nowIso() }
     }
   }
 
-  const barMeta = [
-    {
-      site: 'las-delicias', user: 'u-maria', scale: 1.0,
-      discounts: [{ id: uid('ds'), reason: 'Convenio Confenalco 10% (Mesa 14)', authorizedBy: 'Dayana Torres', date: yesterday, time: '00:40', amount: 120000 }],
-      payroll: [{ id: uid('py'), beneficiary: 'DJ Kike Morales', role: 'DJ invitado', method: 'Transferencia cuenta barra', paidBy: 'María', date: yesterday, time: '02:30', amount: 120000 }],
-      receivables: [
-        { id: uid('rc'), debtor: 'Andrés Mendoza (Palco 3)', note: 'Autorizado por José · paga lunes', authorizedBy: 'José', date: yesterday, time: '01:55', amount: 150000 },
-        { id: uid('rc'), debtor: 'Cliente habitual barra', note: 'Saldo pendiente cervezas', authorizedBy: 'María', date: yesterday, time: '03:10', amount: 30000 }
-      ],
-      diffOffset: -91600, remittanceConfirmed: false,
-      note: 'Diferencia documental pendiente de revisar ($91.600) · verificar efectivo.'
-    },
-    {
-      site: 'el-centro', user: 'u-carlos', scale: 0.72,
-      discounts: [{ id: uid('ds'), reason: 'Cumpleaños Mesa 6 (20% botella)', authorizedBy: 'José', date: yesterday, time: '23:50', amount: 80000 }],
-      payroll: [{ id: uid('py'), beneficiary: 'Jhonathan Pérez', role: 'Apoyo barra temporal', method: 'Transferencia cuenta barra', paidBy: 'Carlos', date: yesterday, time: '03:00', amount: 100000 }],
-      receivables: [], diffOffset: 0, remittanceConfirmed: true,
-      note: 'Cierre cuadrado sin novedad.'
-    },
-    {
-      site: 'mi-hermano-y-yo', user: 'u-andrea', scale: 0.58,
-      discounts: [{ id: uid('ds'), reason: 'Cortesía agrupación vallenata', authorizedBy: 'Dayana Torres', date: yesterday, time: '01:15', amount: 60000 }],
-      payroll: [{ id: uid('py'), beneficiary: 'Luis Fernando (Acordeón)', role: 'Artista turno', method: 'Transferencia cuenta barra', paidBy: 'Andrea', date: yesterday, time: '02:00', amount: 100000 }],
-      receivables: [{ id: uid('rc'), debtor: 'Mesa VIP 2 (Sr. Ricardo)', note: 'Paga transferencia el lunes', authorizedBy: 'Dayana Torres', date: yesterday, time: '02:45', amount: 120000 }],
-      diffOffset: 0, remittanceConfirmed: false,
-      note: 'Remesa enviada por Nequi a Dayana, pendiente de confirmación bancaria.'
-    },
-    {
-      site: 'el-patiecito', user: 'u-luis', scale: 0.48,
-      discounts: [{ id: uid('ds'), reason: 'Premio Karaoke Retro', authorizedBy: 'José', date: yesterday, time: '00:25', amount: 40000 }],
-      payroll: [{ id: uid('py'), beneficiary: 'Animador Karaoke', role: 'Animación turno', method: 'Efectivo caja', paidBy: 'Luis', date: yesterday, time: '02:20', amount: 80000 }],
-      receivables: [], diffOffset: 0, remittanceConfirmed: true,
-      note: 'Jornada de karaoke sin novedad.'
-    }
-  ]
-
-  // Cantidades realistas base por categoría
-  const baseQty = (p, idx) => {
-    if (p.category === 'Cervezas') return { init: 36 + (idx % 3) * 14, sold: 24 + (idx % 4) * 7, liveInit: 18 + (idx % 3) * 6, liveSold: 7 + (idx % 4) * 3 }
-    if (p.category === 'Hidratación') return { init: 24 + (idx % 3) * 8, sold: 12 + (idx % 3) * 5, liveInit: 14 + (idx % 3) * 4, liveSold: 4 + (idx % 3) * 2 }
-    const highEnd = p.price >= 450000
-    return highEnd
-      ? { init: 3, sold: 1, liveInit: 2, liveSold: idx % 2 }
-      : { init: 6 + (idx % 3) * 2, sold: 2 + (idx % 3), liveInit: 4 + (idx % 2) * 2, liveSold: 1 + (idx % 2) }
+  const barUsers = {
+    'las-delicias': 'u-maria',
+    'el-centro': 'u-carlos',
+    'mi-hermano-y-yo': 'u-andrea',
+    'el-patiecito': 'u-luis'
   }
 
-  const shifts = []
-  const moves = []
-
-  for (const bm of barMeta) {
-    const closedLines = {}
-    let grossClosed = 0
-    products.forEach((p, idx) => {
-      const b = baseQty(p, idx)
-      const initial = Math.max(2, Math.round(b.init * bm.scale))
-      const sold = Math.min(initial - 1, Math.max(0, Math.round(b.sold * bm.scale)))
-      const final = Math.max(0, initial - sold)
-      closedLines[p.id] = { initial, final, price: p.price, cost: p.cost, method: 'physical', at: yesterday + 'T09:15:00Z' }
-      grossClosed += sold * p.price
-    })
-
-    const discSum = bm.discounts.reduce((a, x) => a + x.amount, 0)
-    const paySum = bm.payroll.reduce((a, x) => a + x.amount, 0)
-    const recSum = bm.receivables.reduce((a, x) => a + x.amount, 0)
-    const expected = grossClosed - discSum - recSum
-    const targetCollected = expected + bm.diffOffset
-    const voucher = Math.round(targetCollected * 0.58 / 1000) * 1000
-    const transfersTotal = Math.round(targetCollected * 0.28 / 1000) * 1000
-    const cashCounted = Math.max(0, targetCollected - voucher - transfersTotal - paySum)
-    const remitAmt = Math.max(0, transfersTotal - paySum)
-
-    const siteObj = SITES.find(s => s.id === bm.site)
-    const refCode = `REM-${yesterday.replaceAll('-', '')}-${bm.site.slice(0, 3).toUpperCase()}`
-    shifts.push({
-      id: `sh-closed-${bm.site}`,
-      location: bm.site,
-      date: yesterday,
-      user: bm.user,
-      status: 'closed',
-      openedAt: yesterday + 'T23:00:00Z',
-      closedAt: today + 'T08:40:00Z',
-      lines: closedLines,
-      audits: {}, // Revisión física de José el lunes: { [productId]: { check:'ok'|'diff', actualQty, note, at, by } }
-      cash: {
-        cashCounted,
-        voucher,
-        transfers: [
-          { id: uid('tr'), time: '23:45', reference: `TRF-${bm.site.slice(0, 3).toUpperCase()}-01`, amount: Math.round(transfersTotal * 0.55) },
-          { id: uid('tr'), time: '02:15', reference: `TRF-${bm.site.slice(0, 3).toUpperCase()}-02`, amount: transfersTotal - Math.round(transfersTotal * 0.55) }
-        ],
-        discounts: bm.discounts,
-        payroll: bm.payroll,
-        receivables: bm.receivables,
-        recompras: [],
-        remittance: {
-          declared: true,
-          amount: remitAmt,
-          declaredAt: today + 'T08:35:00Z',
-          declaredBy: bm.user,
-          reference: refCode,
-          proofImage: makeDemoReceiptImage(siteObj?.name || bm.site, remitAmt, refCode),
-          confirmed: bm.remittanceConfirmed,
-          confirmedAt: bm.remittanceConfirmed ? today + 'T11:20:00Z' : null,
-          confirmedBy: bm.remittanceConfirmed ? 'u-dayana' : null
-        },
-        note: bm.note
-      }
-    })
-
+  const shifts = SITES.map(site => {
     const openLines = {}
-    products.forEach((p, idx) => {
-      const b = baseQty(p, idx)
-      const initial = Math.max(2, Math.round(b.liveInit * bm.scale))
-      const sold = Math.min(initial, Math.max(0, Math.round(b.liveSold * bm.scale)))
-      const final = Math.max(0, initial - sold)
-      openLines[p.id] = { initial, final, price: p.price, cost: p.cost, method: p.category === 'Cervezas' ? 'caps' : 'physical', at: nowIso() }
-      stock[bm.site][p.id] = { qty: final, at: nowIso() }
-    })
-
-    // Dejar Corona crítica en Las Delicias para que destaque el semáforo rojo
-    if (bm.site === 'las-delicias') {
-      openLines['vb-4'].final = 3
-      stock['las-delicias']['vb-4'].qty = 3
+    for (const p of products) {
+      openLines[p.id] = {
+        initial: 0,
+        final: 0,
+        price: p.price,
+        cost: p.cost,
+        method: p.category === 'Cervezas' ? 'caps' : 'physical',
+        at: nowIso()
+      }
     }
-
-    shifts.push({
-      id: `sh-live-${bm.site}`,
-      location: bm.site,
+    return {
+      id: `sh-live-${site.id}`,
+      location: site.id,
       date: today,
-      user: bm.user,
+      user: barUsers[site.id] || 'u-luis',
       status: 'open',
-      initialDelivered: bm.site !== 'el-patiecito', // El Patiecito muestra botón grande "+ Sumar inventario inicial"
-      openedAt: today + 'T23:00:00Z',
+      initialDelivered: false,
+      openedAt: nowIso(),
       closedAt: null,
       lines: openLines,
       audits: {},
       cash: {
-        cashCounted: 120000,
-        voucher: 1450000,
-        transfers: [{ id: uid('tr'), time: '00:40', reference: `LIVE-${bm.site.slice(0, 3).toUpperCase()}-1`, amount: 480000 }],
+        cashCounted: 0,
+        voucher: 0,
+        transfers: [],
         discounts: [],
         payroll: [],
         receivables: [],
@@ -336,78 +231,11 @@ function createSeedState() {
         remittance: { declared: false, amount: 0, declaredAt: null, declaredBy: null, reference: '', proofImage: null, confirmed: false, confirmedAt: null, confirmedBy: null },
         note: ''
       }
-    })
-  }
-
-  const deliveries = [
-    {
-      id: 'del-1',
-      location: 'las-delicias',
-      sentBy: 'u-jose',
-      sentAt: nowIso(),
-      note: 'Entrega inicial jueves · verificar botellas antes de abrir',
-      status: 'pending',
-      items: [
-        { product: 'vb-4',  qtySent: 48, check: null, qtyReceived: null, note: '' }, // Corona 355 ml
-        { product: 'vb-29', qtySent: 10, check: null, qtyReceived: null, note: '' }, // Buchanan's 750 ml
-        { product: 'vb-1',  qtySent: 24, check: null, qtyReceived: null, note: '' }, // Águila Light x4
-        { product: 'vb-34', qtySent: 24, check: null, qtyReceived: null, note: '' }  // Agua
-      ]
     }
-  ]
-
-  const transfers = [
-    {
-      id: 'tr-1',
-      product: 'vb-4',
-      qty: 12,
-      from: 'el-patiecito',
-      to: 'las-delicias',
-      status: 'transit',
-      reason: 'Apoyo rápido de Corona para barra principal',
-      sentBy: 'u-luis',
-      sentAt: nowIso(),
-      receivedBy: null,
-      receivedAt: null
-    },
-    {
-      id: 'tr-req-1',
-      product: 'vb-10', // Medellín 12 Años
-      qty: 2,
-      from: null, // Solicitud abierta a las otras barras
-      to: 'mi-hermano-y-yo',
-      status: 'requested',
-      reason: 'Nos quedamos cortos de Medellín 12 Años',
-      requestedBy: 'u-andrea',
-      requestedAt: nowIso(),
-      sentBy: null,
-      sentAt: null,
-      receivedBy: null,
-      receivedAt: null
-    },
-    {
-      id: 'tr-2',
-      product: 'vb-1',
-      qty: 12,
-      from: 'las-delicias',
-      to: 'mi-hermano-y-yo',
-      status: 'received',
-      reason: 'Reposición de Águila Light durante servicio',
-      sentBy: 'u-maria',
-      sentAt: yesterday + 'T22:15:00Z',
-      receivedBy: 'u-andrea',
-      receivedAt: yesterday + 'T22:25:00Z'
-    }
-  ]
-
-  moves.push(
-    { id: 'mv-1', location: 'las-delicias', product: 'vb-4', shift: 'sh-live-las-delicias', kind: 'in', qty: 12, at: nowIso(), user: 'u-jose', reason: 'Reposición de bodega' },
-    { id: 'mv-2', location: 'mi-hermano-y-yo', product: 'vb-16', shift: 'sh-live-mi-hermano-y-yo', kind: 'damage', qty: 1, at: nowIso(), user: 'u-andrea', reason: 'Botella rota en barra' },
-    { id: 'mv-3', location: 'el-patiecito', product: 'vb-20', shift: 'sh-live-el-patiecito', kind: 'gift', qty: 2, at: nowIso(), user: 'u-luis', reason: 'Cortesía ganador karaoke (autoriza Dayana)' }
-  )
+  })
 
   return {
-    version: 7,
+    version: 8,
     updatedAt: nowIso(),
     settings: {
       alertsEnabled: true,
@@ -418,9 +246,9 @@ function createSeedState() {
     products,
     stock,
     shifts,
-    moves,
-    transfers,
-    deliveries
+    moves: [],
+    transfers: [],
+    deliveries: []
   }
 }
 
@@ -429,7 +257,7 @@ export function loadRawState() {
     const raw = localStorage.getItem(INV_CONFIG.storageKey)
     if (raw) {
       const parsed = JSON.parse(raw)
-      if (parsed && parsed.version === 7 && parsed.users && parsed.products && parsed.shifts) {
+      if (parsed && parsed.version === 8 && parsed.users && parsed.products && parsed.shifts) {
         return parsed
       }
     }
@@ -480,7 +308,7 @@ export function syncFromSupabase(onUpdated) {
   // Si hay cambios guardados sin internet, subirlos primero para no perderlos
   const pushFirst = hasPendingOfflineSync() ? flushPendingSync() : Promise.resolve(false)
   return pushFirst.then(() => supaRpc('get_live_state')).then(remote => {
-    if (remote && remote.version === 7 && remote.products && remote.shifts) {
+    if (remote && remote.version === 8 && remote.products && remote.shifts) {
       checkBroadcastAlert(remote)
       const local = loadRawState()
       if (!local.updatedAt || remote.updatedAt > local.updatedAt) {
