@@ -1,0 +1,143 @@
+/* =====================================================================
+   Utilidades UI compartidas — Inventario Grupo Vueltabajero
+   ===================================================================== */
+
+export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]))
+
+const nf = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0, useGrouping: 'always' })
+export const fmt = v => (v == null || Number.isNaN(Number(v))) ? '—' : nf.format(Number(v))
+export const money = v => (v == null || Number.isNaN(Number(v))) ? '—' : '$' + fmt(v)
+
+export const dateShort = iso => {
+  if (!iso) return '—'
+  const d = iso.length === 10 ? iso + 'T12:00:00Z' : iso
+  return new Date(d).toLocaleDateString('es-CO', {
+    timeZone: 'America/Bogota', day: 'numeric', month: 'short', year: 'numeric'
+  })
+}
+
+export const timeShort = iso => {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleTimeString('es-CO', {
+    timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: true
+  })
+}
+
+export const icon = (name, size = 17, base = '..') =>
+  `<svg width="${size}" height="${size}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><use href="${base}/assets/icons.svg#${esc(name)}"></use></svg>`
+
+let toastTimer
+export function toast(msg, isError = false) {
+  let box = document.getElementById('toast')
+  if (!box) {
+    box = document.createElement('div')
+    box.id = 'toast'
+    box.setAttribute('role', 'status')
+    box.setAttribute('aria-live', 'polite')
+    document.body.appendChild(box)
+  }
+  clearTimeout(toastTimer)
+  box.className = isError ? 'error' : ''
+  box.textContent = msg
+  box.hidden = false
+  toastTimer = setTimeout(() => { box.hidden = true }, isError ? 5500 : 3000)
+}
+
+function getDialog() {
+  let dlg = document.getElementById('dialog')
+  if (!dlg) {
+    dlg = document.createElement('dialog')
+    dlg.id = 'dialog'
+    document.body.appendChild(dlg)
+  }
+  return dlg
+}
+
+export function closeModal() {
+  const dlg = getDialog()
+  if (dlg.open) dlg.close()
+  dlg.innerHTML = ''
+}
+
+export function modal(title, bodyHtml, wide = false) {
+  const dlg = getDialog()
+  dlg.className = wide ? 'wide' : ''
+  dlg.innerHTML = `
+    <div class="modal-head between">
+      <h2>${esc(title)}</h2>
+      <button class="icon-btn" type="button" data-close-modal aria-label="Cerrar">${icon('x', 20)}</button>
+    </div>
+    <div class="modal-body">${bodyHtml}</div>`
+  dlg.querySelector('[data-close-modal]').onclick = closeModal
+  if (!dlg.open) dlg.showModal()
+  return dlg
+}
+
+export function formModal(title, fieldsHtml, onSave, submitText = 'Guardar', wide = false) {
+  const dlg = modal(title, `
+    <form id="modal-form">
+      <div class="grid2">${fieldsHtml}</div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" data-cancel>Cancelar</button>
+        <button type="submit" class="btn primary">${esc(submitText)}</button>
+      </div>
+    </form>`, wide)
+  dlg.querySelector('[data-cancel]').onclick = closeModal
+  dlg.querySelector('#modal-form').onsubmit = e => {
+    e.preventDefault()
+    const data = Object.fromEntries(new FormData(e.currentTarget))
+    try {
+      const res = onSave(data, e.currentTarget)
+      if (res !== false) closeModal()
+    } catch (err) {
+      toast(err.message || 'Revisa los datos ingresados.', true)
+    }
+  }
+}
+
+export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, extraRight = '' }) {
+  document.documentElement.style.setProperty('--role-color', roleColor)
+  const initial = (userName || '?').trim()[0]?.toUpperCase() || '?'
+  return `
+    <header class="topbar-wrap">
+      <div class="shell topbar">
+        <div class="row" style="gap:14px">
+          <a class="brand" href="../index.html" title="Volver al portal de perfiles">
+            <span class="brand-mark">${icon('boxes', 26)}</span>
+            <span class="wordmark"><small>Grupo</small>Vueltabajero</span>
+          </a>
+          <span class="role-pill">${esc(roleLabel)}</span>
+        </div>
+        <nav class="main-nav" aria-label="Secciones del perfil">
+          ${tabs.map(t => `
+            <button type="button" class="nav-item ${t.id === activeTab ? 'selected' : ''}" data-tab="${esc(t.id)}">
+              ${icon(t.icon, 16)}
+              <span>${esc(t.label)}</span>
+              ${t.badge ? `<span class="counter">${t.badge}</span>` : ''}
+            </button>`).join('')}
+        </nav>
+        <div class="row" style="gap:8px;flex-wrap:nowrap">
+          ${extraRight}
+          <a class="btn sm ghost" href="../index.html" title="Cambiar de perfil">${icon('users', 15)} Perfiles</a>
+          <span class="profile-chip" title="${esc(userName)}">
+            <span class="avatar">${esc(initial)}</span>
+            <span>${esc(userName.split(' ')[0])}</span>
+          </span>
+        </div>
+      </div>
+    </header>`
+}
+
+export function bottleSvg(idx) {
+  const paths = [
+    'M12 5h8v10c0 6 5 8 5 15v17q0 3-3 3H10q-3 0-3-3V30c0-7 5-9 5-15Z',
+    'M12 6h8v9c0 4 7 5 7 10v22q0 3-3 3H8q-3 0-3-3V25c0-5 7-6 7-10Z',
+    'M13 6h6l1 13q0 2 3 5 3 4 3 10v13q0 3-3 3H9q-3 0-3-3V34q0-6 3-10 3-3 3-5Z'
+  ]
+  const colors = ['#ffd31a', '#22c55e', '#d2dde9', '#38bdf8', '#bd9bf8']
+  const d = paths[idx] || 'M12 6h8v6l6 9v26q0 3-3 3H9q-3 0-3-3V21l6-9Z'
+  const c = colors[idx % colors.length]
+  return `<svg width="24" height="40" viewBox="0 0 32 54" fill="none" style="color:${c};flex:none"><path d="${d}" stroke="currentColor" fill="currentColor" fill-opacity=".14" stroke-width="2.2"/><rect x="10.5" y="2" width="11" height="7" rx="1.6" fill="currentColor"/><rect x="9.5" y="27" width="13" height="14" rx="3" fill="currentColor" opacity=".88"/></svg>`
+}

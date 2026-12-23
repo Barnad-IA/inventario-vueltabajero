@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es-CO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090c14">
+  <title>Contador · Inventario Grupo Vueltabajero</title>
+  <link rel="icon" href="../assets/logos/01_las_delicias_vueltabajero.png">
+  <link rel="stylesheet" href="../shared/base.css">
+</head>
+<body>
+  <div id="app"></div>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module">
+    import { getScopedView, ROLES } from '../shared/store.js'
+    import { renderTopbar } from '../shared/ui.js'
+    import {
+      renderAccountingView, bindAccountingEvents,
+      renderCatalogView, bindCatalogEvents,
+      renderCashView, bindCashEvents,
+      renderReportsView, bindReportsEvents,
+      renderBoardView, bindBoardEvents
+    } from '../shared/views.js'
+
+    const uiState = { tab: location.hash.slice(1) || 'costos', period: 'closed', filterCat: 'all-cat', location: null, shiftId: null }
+
+    function render() {
+      const view = getScopedView('accountant')
+      const tabs = [
+        { id: 'costos', label: 'Utilidad y Costos', icon: 'chart-no-axes-combined' },
+        { id: 'catalogo', label: 'Catálogo', icon: 'boxes' },
+        { id: 'caja', label: 'Caja y Conciliación', icon: 'wallet' },
+        { id: 'informes', label: 'Informes y CSV', icon: 'file-spreadsheet' },
+        { id: 'panel', label: 'Tablero Sedes', icon: 'layout-dashboard' }
+      ]
+      if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'costos'
+
+      const ctx = { view, uiState, canOperate: false, rerender: render }
+      const content = {
+        costos: () => renderAccountingView(ctx),
+        catalogo: () => renderCatalogView(ctx),
+        caja: () => renderCashView(ctx),
+        informes: () => renderReportsView(ctx),
+        panel: () => renderBoardView(ctx)
+      }[uiState.tab]()
+
+      document.getElementById('app').innerHTML =
+        renderTopbar({
+          roleLabel: 'Contador',
+          userName: view.me.name,
+          roleColor: ROLES.accountant.color,
+          tabs,
+          activeTab: uiState.tab
+        }) + `<main class="shell">${content}</main>`
+
+      document.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.onclick = () => {
+          uiState.tab = btn.dataset.tab
+          history.replaceState(null, '', '#' + uiState.tab)
+          render()
+        }
+      })
+
+      const binders = {
+        costos: bindAccountingEvents,
+        catalogo: bindCatalogEvents,
+        caja: bindCashEvents,
+        informes: bindReportsEvents,
+        panel: bindBoardEvents
+      }
+      binders[uiState.tab]?.(ctx)
+    }
+
+    render()
+  </script>
+</body>
+</html>

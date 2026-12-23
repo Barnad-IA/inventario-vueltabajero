@@ -1,0 +1,2444 @@
+/* =====================================================================
+   Vistas reutilizables por perfil — Inventario Grupo Vueltabajero
+   - 3 categorías: Cervezas, Licores, Hidratación
+   - Botón (+) en Panel de Admin para entregar inventario inicial a cada sede
+   - Verificación con ✓ / ✕ en Mi Barra para confirmar entrega de José
+   - Hoja de Cierre (renombrada desde Hoja de Barra)
+   - Traslados directos barra -> barra (sin bloqueo de aprobación de Admin)
+   - Cápsulas clickeables de detalle en Caja (Nómina, Descuentos, Cartera, Transf.)
+   ===================================================================== */
+
+import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
+import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES } from './store.js'
+
+const stockStatus = (val, min, warn) => {
+  if (val == null) return 'unknown'
+  if (val <= min) return 'low'
+  return val <= warn ? 'mid' : 'high'
+}
+
+// Validación estricta: rechaza negativos (-10), letras y decimales
+function parseStrictQty(rawVal) {
+  const s = String(rawVal ?? '').trim()
+  if (s === '') return { ok: true, value: 0, empty: true }
+  if (!/^\d+$/.test(s)) return { ok: false, value: null, empty: false }
+  return { ok: true, value: parseInt(s, 10), empty: false }
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen del comprobante.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function openProofModal(title, proofImage, amount, ref, siteName) {
+  modal(title, `
+    <div class="stack">
+      <div class="between small muted">
+        <span>Origen: <strong>Barra ${esc(siteName)}</strong></span>
+        <span>Ref: <code>${esc(ref || '—')}</code></span>
+        <strong class="money ok">${money(amount)}</strong>
+      </div>
+      ${proofImage
+        ? `<img class="proof-img" src="${esc(proofImage)}" alt="Comprobante de transferencia">`
+        : '<div class="empty">No hay imagen de comprobante adjunta todavía.</div>'}
+    </div>`)
+}
+
+const TRANSFER_LABELS = {
+  requested: { txt: 'Solicitado', cls: 'info' },
+  transit: { txt: 'En tránsito', cls: 'warn' },
+  received: { txt: 'Recibido', cls: 'ok' }
+}
+
+const REMIT_LABEL = rem => {
+  if (rem?.confirmed) return { txt: 'Confirmada', cls: 'ok' }
+  if (rem?.declared) return { txt: 'Por confirmar', cls: 'warn' }
+  return { txt: 'Sin enviar', cls: '' }
+}
+
+function productVisual(prod, catIdx, fallbackCat = null) {
+  const img = prod?.image || (fallbackCat ? CATEGORY_HERO_IMAGE[fallbackCat] : null)
+  if (img) {
+    return `<img class="prod-thumb" src="../assets/productos/${esc(img)}" alt="${esc(prod?.name || fallbackCat || '')}" loading="lazy">`
+  }
+  return bottleSvg(catIdx)
+}
+
+/* =====================================================================
+   MODAL 2 PASOS: JOSÉ ENTREGA INVENTARIO INICIAL (+) A UNA SEDE
+   Conserva cantidades al saltar entre filtros + pantalla de resumen final
+   ===================================================================== */
+function openDeliveryModal(view, siteId, rerender) {
+  const site = view.sites.find(s => s.id === siteId)
+  if (!site) return
+  let activeCat = 'Todas'
+  let step = 'edit' // 'edit' | 'confirm'
+  const draftRaw = {} // guarda el texto exacto digitado para detectar negativos/letras
+  let draftNote = ''
+
+  const invalidIds = () => Object.keys(draftRaw).filter(id => !parseStrictQty(draftRaw[id]).ok)
+  const selectedItems = () => view.products
+    .map(p => ({ p, parsed: parseStrictQty(draftRaw[p.id]) }))
+    .filter(x => x.parsed.ok && x.parsed.value > 0)
+    .map(x => ({ p: x.p, qty: x.parsed.value }))
+
+  const renderEditStep = () => {
+    const prods = view.products.filter(p => p.active && (activeCat === 'Todas' || p.category === activeCat))
+    const chosen = selectedItems()
+    const totalUds = chosen.reduce((a, x) => a + x.qty, 0)
+    return `
+      <div class="stack">
+        <div class="between">
+          <p class="small muted">Marca las cantidades que entregas a <strong style="color:${site.color}">${esc(site.name)}</strong>. Puedes saltar entre categorías sin perder lo que ya marcaste.</p>
+          <span class="tag ${chosen.length ? 'ok' : ''}" id="del-live-pill">${chosen.length} prod. · ${fmt(totalUds)} uds</span>
+        </div>
+        <div class="bar-pills">
+          ${['Todas', ...view.categories].map(c => {
+            const countInCat = c === 'Todas'
+              ? chosen.length
+              : chosen.filter(x => x.p.category === c).length
+            return `<button type="button" class="bar-pill ${activeCat === c ? 'active' : ''}" data-del-cat="${esc(c)}">${esc(c)}${countInCat ? ` (${countInCat})` : ''}</button>`
+          }).join('')}
+        </div>
+        <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+          <table>
+            <thead><tr><th>Producto</th><th>Categoría</th><th class="right">Cantidad</th></tr></thead>
+            <tbody>
+              ${prods.map(p => {
+                const catIdx = view.categories.indexOf(p.category)
+                const rawVal = draftRaw[p.id] ?? ''
+                const bad = !parseStrictQty(rawVal).ok
+                return `<tr>
+                  <td>
+                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                      ${productVisual(p, catIdx)}
+                      <div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.subcat || p.size)}</div></div>
+                    </div>
+                  </td>
+                  <td class="small muted">${esc(p.category)}</td>
+                  <td class="right"><input type="text" inputmode="numeric" class="inline-num ${bad ? 'input-invalid' : ''}" data-draft-qty="${esc(p.id)}" value="${esc(rawVal)}" placeholder="0"></td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+        <label class="field">Nota de entrega (opcional)<input id="del-note-input" value="${esc(draftNote)}" placeholder="Ej: Entrega inicial del jueves"></label>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" data-close-del>Cancelar</button>
+          <button type="button" class="btn primary" id="btn-del-review">Revisar resumen (${chosen.length}) →</button>
+        </div>
+      </div>`
+  }
+
+  const renderConfirmStep = () => {
+    const chosen = selectedItems()
+    const totalUds = chosen.reduce((a, x) => a + x.qty, 0)
+    return `
+      <div class="stack">
+        <div class="notice warn">
+          <strong>Confirmar envío de inventario</strong><br>
+          Estás enviando <strong>${chosen.length} producto(s)</strong> (<strong>${fmt(totalUds)} unidades</strong> en total) hacia <strong style="color:${site.color}">${esc(site.name)}</strong>.
+        </div>
+        <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+          <table>
+            <thead><tr><th>Producto</th><th>Categoría</th><th class="right">Cantidad a enviar</th></tr></thead>
+            <tbody>
+              ${chosen.map(({ p, qty }) => `<tr>
+                <td>
+                  <div class="row" style="gap:10px;flex-wrap:nowrap">
+                    ${productVisual(p, view.categories.indexOf(p.category))}
+                    <div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.subcat || p.size)}</div></div>
+                  </div>
+                </td>
+                <td class="small muted">${esc(p.category)}</td>
+                <td class="right"><strong class="ok">${fmt(qty)} uds</strong></td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        ${draftNote ? `<div class="small muted">Nota: <strong>${esc(draftNote)}</strong></div>` : ''}
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" id="btn-del-back">← Volver a editar</button>
+          <button type="button" class="btn primary" id="btn-del-send">${icon('check', 16)} Sí, confirmar y enviar</button>
+        </div>
+      </div>`
+  }
+
+  const mount = () => {
+    const title = step === 'edit'
+      ? `+ Entregar inventario · ${site.name}`
+      : `Confirmar envío · ${site.name}`
+    const dlg = modal(title, step === 'edit' ? renderEditStep() : renderConfirmStep(), true)
+
+    if (step === 'edit') {
+      dlg.querySelector('[data-close-del]').onclick = () => dlg.close()
+      dlg.querySelector('#del-note-input').oninput = e => { draftNote = e.target.value }
+      dlg.querySelectorAll('[data-draft-qty]').forEach(inp => {
+        inp.oninput = () => {
+          const id = inp.dataset.draftQty
+          draftRaw[id] = inp.value
+          const parsed = parseStrictQty(inp.value)
+          inp.classList.toggle('input-invalid', !parsed.ok)
+          const chosen = selectedItems()
+          const totalUds = chosen.reduce((a, x) => a + x.qty, 0)
+          const pill = dlg.querySelector('#del-live-pill')
+          if (pill) {
+            pill.textContent = `${chosen.length} prod. · ${fmt(totalUds)} uds`
+            pill.className = `tag ${chosen.length ? 'ok' : ''}`
+          }
+          const btn = dlg.querySelector('#btn-del-review')
+          btn.textContent = `Revisar resumen (${chosen.length}) →`
+        }
+      })
+      dlg.querySelectorAll('[data-del-cat]').forEach(btn => {
+        btn.onclick = () => { activeCat = btn.dataset.delCat; mount() }
+      })
+      dlg.querySelector('#btn-del-review').onclick = () => {
+        const bad = invalidIds()
+        if (bad.length) {
+          const names = bad.map(id => view.products.find(p => p.id === id)?.name || id).join(', ')
+          return toast(`Dato inválido en ${names}: solo se permiten números enteros positivos (sin negativos ni letras).`, true)
+        }
+        if (!selectedItems().length) return toast('Ingresa al menos una cantidad mayor a 0 para enviar.', true)
+        step = 'confirm'
+        mount()
+      }
+    } else {
+      dlg.querySelector('#btn-del-back').onclick = () => { step = 'edit'; mount() }
+      dlg.querySelector('#btn-del-send').onclick = () => {
+        const items = selectedItems().map(({ p, qty }) => ({
+          product: p.id, qtySent: qty, check: null, qtyReceived: null, note: ''
+        }))
+        mutate((raw, { uid, nowIso }) => {
+          raw.deliveries ??= []
+          raw.deliveries.unshift({
+            id: uid('del'),
+            location: site.id,
+            sentBy: view.me.id,
+            sentAt: nowIso(),
+            note: draftNote.trim() || 'Entrega de inventario inicial',
+            status: 'pending',
+            items
+          })
+          const openSh = raw.shifts.find(sh => sh.location === site.id && sh.status === 'open')
+          if (openSh) openSh.initialDelivered = true
+        })
+        dlg.close()
+        toast(`Entrega enviada a ${site.name} (${items.length} productos). Pendiente verificación en barra.`)
+        rerender()
+      }
+    }
+  }
+  mount()
+}
+
+/* =====================================================================
+   MODAL RESUMEN: JEFE DE BARRA CONFIRMA INGRESO DE ENTREGA DE JOSÉ
+   ===================================================================== */
+function openConfirmReceiptModal(view, del, rerender) {
+  const site = view.sites.find(s => s.id === del.location)
+  const totalUds = del.items.reduce((a, it) => a + Number(it.qtyReceived ?? it.qtySent ?? 0), 0)
+  const diffs = del.items.filter(it => it.check === 'diff')
+
+  const dlg = modal(`Confirmar ingreso · ${site?.name || del.location}`, `
+    <div class="stack">
+      <div class="notice ${diffs.length ? 'warn' : 'ok'}">
+        <strong>Estás confirmando el ingreso de inventario a ${esc(site?.name || del.location)}</strong><br>
+        Ingresarán <strong>${del.items.length} producto(s)</strong> (<strong>${fmt(totalUds)} unidades</strong> en total).
+        ${diffs.length ? `<br><span class="bad">Se reportarán <strong>${diffs.length} diferencia(s)</strong> directamente a José.</span>` : ''}
+      </div>
+      <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+        <table>
+          <thead><tr><th>Producto</th><th class="right">José envió</th><th class="right">Ingresa a barra</th><th>Estado</th></tr></thead>
+          <tbody>
+            ${del.items.map(it => {
+              const p = view.products.find(x => x.id === it.product)
+              const rec = Number(it.qtyReceived ?? it.qtySent ?? 0)
+              const isDiff = it.check === 'diff'
+              return `<tr>
+                <td>
+                  <div class="row" style="gap:10px;flex-wrap:nowrap">
+                    ${productVisual(p, view.categories.indexOf(p?.category || 'Licores'))}
+                    <div>
+                      <strong>${esc(p?.name || it.product)}</strong>
+                      ${isDiff && it.note ? `<div class="small bad">Nota: ${esc(it.note)}</div>` : ''}
+                    </div>
+                  </div>
+                </td>
+                <td class="right muted">${fmt(it.qtySent)}</td>
+                <td class="right"><strong class="${isDiff ? 'warn' : 'ok'}">${fmt(rec)} uds</strong></td>
+                <td><span class="tag ${isDiff ? 'bad' : 'ok'}">${isDiff ? '✕ Diferencia' : '✓ Coincide'}</span></td>
+              </tr>`
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" id="btn-rec-back">← Volver a revisar</button>
+        <button type="button" class="btn primary" id="btn-rec-confirm">${icon('check', 16)} Sí, confirmar ingreso</button>
+      </div>
+    </div>`, true)
+
+  dlg.querySelector('#btn-rec-back').onclick = () => dlg.close()
+  dlg.querySelector('#btn-rec-confirm').onclick = () => {
+    mutate((raw, { uid, nowIso }) => {
+      const target = raw.deliveries.find(d => d.id === del.id)
+      if (!target) return
+      const hasDiff = target.items.some(it => it.check === 'diff')
+      target.status = hasDiff ? 'discrepancy' : 'verified'
+      target.verifiedBy = view.me.id
+      target.verifiedAt = nowIso()
+
+      const openShift = raw.shifts.find(sh => sh.location === target.location && sh.status === 'open')
+      for (const it of target.items) {
+        const qty = Number(it.qtyReceived ?? it.qtySent) || 0
+        if (qty > 0) {
+          if (raw.stock[target.location]?.[it.product]) {
+            raw.stock[target.location][it.product].qty += qty
+            raw.stock[target.location][it.product].at = nowIso()
+          }
+          if (openShift) {
+            raw.moves.unshift({
+              id: uid('mv'),
+              location: target.location,
+              product: it.product,
+              shift: openShift.id,
+              kind: 'in',
+              qty,
+              at: nowIso(),
+              user: view.me.id,
+              reason: it.check === 'diff'
+                ? `Entrega inicial verificada con diferencia (José envió ${it.qtySent}, llegaron ${qty}: ${it.note})`
+                : 'Entrega inicial de José verificada ✓'
+            })
+            if (openShift.lines[it.product]?.final != null) {
+              openShift.lines[it.product].final += qty
+            }
+          }
+        }
+      }
+    })
+    dlg.close()
+    toast('Ingreso confirmado y sumado al inventario de tu barra')
+    rerender()
+  }
+}
+
+/* =====================================================================
+   BLOQUE: VERIFICACIÓN DE ENTREGA DE JOSÉ EN MI BARRA (✓ / ✕)
+   ===================================================================== */
+function renderPendingDeliveriesBanner(view) {
+  const pending = (view.deliveries || []).filter(d => d.status === 'pending')
+  if (!pending.length) return ''
+
+  const isBar = view.role === 'bar'
+  if (!isBar) {
+    // Para Admin/Propietaria mostrar resumen de entregas pendientes o con novedad
+    const withIssues = (view.deliveries || []).filter(d => d.status === 'discrepancy')
+    return `
+      ${pending.length ? `<div class="notice warn"><strong>${pending.length} entrega(s) de inventario inicial</strong> esperando verificación ✓/✕ en barra.</div>` : ''}
+      ${withIssues.length ? `<div class="notice bad"><strong>Atención:</strong> Hay ${withIssues.length} entrega(s) con diferencia reportada por el jefe de barra. Revisa en Traslados / Entregas.</div>` : ''}`
+  }
+
+  return pending.map(del => {
+    const allMarked = del.items.every(it => it.check === 'ok' || it.check === 'diff')
+    return `
+      <section class="panel verify-card stack">
+        <div class="between">
+          <div>
+            <span class="tag warn">Inventario inicial por verificar</span>
+            <h2 style="margin-top:6px">Tienes una entrega nueva de José</h2>
+            <p class="small muted">${esc(del.note)} · Enviado ${timeShort(del.sentAt)}</p>
+          </div>
+          <button type="button" class="btn primary" data-confirm-delivery="${esc(del.id)}" ${allMarked ? '' : 'disabled'}>
+            ${icon('check', 16)} Confirmar recepción
+          </button>
+        </div>
+
+        <div class="stack" style="gap:10px">
+          ${del.items.map((it, idx) => {
+            const p = view.products.find(x => x.id === it.product)
+            const catIdx = view.categories.indexOf(p?.category || 'Licores')
+            const rowCls = it.check === 'ok' ? 'ok-state' : it.check === 'diff' ? 'bad-state' : ''
+            return `
+              <div class="verify-row ${rowCls}">
+                <div class="row" style="gap:12px">
+                  ${productVisual(p, catIdx)}
+                  <div>
+                    <strong>${esc(p?.name || it.product)}</strong>
+                    <div class="small muted">José envió: <strong style="color:#fff">${fmt(it.qtySent)} uds</strong> ${p?.size ? `· ${esc(p.size)}` : ''}</div>
+                    ${it.check === 'diff' ? `<div class="small bad">Reportado: <strong>${fmt(it.qtyReceived)} uds</strong> ${it.note ? `· "${esc(it.note)}"` : ''}</div>` : ''}
+                  </div>
+                </div>
+                <div class="row" style="gap:8px">
+                  <button type="button" class="chk-btn yes ${it.check === 'ok' ? 'active' : ''}" title="Coincide exactamente" data-del-check="${esc(del.id)}|${idx}|ok">✓</button>
+                  <button type="button" class="chk-btn no ${it.check === 'diff' ? 'active' : ''}" title="No coincide · reportar cantidad real" data-del-check="${esc(del.id)}|${idx}|diff">✕</button>
+                </div>
+              </div>`
+          }).join('')}
+        </div>
+        ${!allMarked ? '<div class="small muted">Marca <strong>✓</strong> (coincide) o <strong>✕</strong> (diferencia) en cada producto para confirmar la entrega.</div>' : ''}
+      </section>`
+  }).join('')
+}
+
+function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, locked = true) {
+  const kindLabels = {
+    buy: 'Recompra',
+    damage: 'Daño',
+    gift: 'Cortesía',
+    in: 'Entrada adicional (E.A.)'
+  }
+  const kindField = locked
+    ? `<input type="hidden" name="kind" value="${esc(presetKind)}">
+       <div class="field"><span class="small muted">Tipo seleccionado</span><div><span class="tag info">${esc(kindLabels[presetKind] || presetKind)}</span></div></div>`
+    : `<label class="field">Tipo de novedad
+        <select name="kind" required>
+          <option value="buy" ${presetKind === 'buy' ? 'selected' : ''}>Recompra</option>
+          <option value="damage" ${presetKind === 'damage' ? 'selected' : ''}>Daño</option>
+          <option value="gift" ${presetKind === 'gift' ? 'selected' : ''}>Cortesía</option>
+          <option value="in" ${presetKind === 'in' ? 'selected' : ''}>Entrada adicional (E.A.)</option>
+        </select>
+      </label>`
+
+  formModal(`Registrar ${kindLabels[presetKind] || 'novedad'}`, `
+    <label class="field full">Producto
+      <select name="product" required>
+        ${view.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
+      </select>
+    </label>
+    ${kindField}
+    <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="1" required></label>
+    <label class="field full">Motivo / observación<input name="reason" placeholder="Ej: Autorizado por Dayana / botella rota en barra" required></label>
+  `, data => {
+    const parsed = parseStrictQty(data.qty)
+    if (!parsed.ok || parsed.value < 1) throw new Error('Ingresa un número entero positivo (1 o mayor).')
+    const kind = locked ? presetKind : data.kind
+    mutate((raw, { uid, nowIso }) => {
+      raw.moves.unshift({
+        id: uid('mv'),
+        location: locationId,
+        product: data.product,
+        shift: shiftId,
+        kind,
+        qty: parsed.value,
+        at: nowIso(),
+        user: view.me.id,
+        reason: data.reason.trim()
+      })
+    })
+    toast(`${kindLabels[kind] || 'Novedad'} registrada`)
+    rerender()
+  }, 'Registrar')
+}
+
+function openSendTransferModal(view, rerender) {
+  const mySiteId = view.me.locations[0]
+  const mySite = view.sites.find(s => s.id === mySiteId) || { id: mySiteId, name: mySiteId }
+  // Sedes destino: todas las demás barras EXCLUYENDO la sede propia
+  const otherSites = view.allBarLocations
+    .filter(l => l.id !== mySiteId)
+    .map(l => {
+      const s = SITES.find(x => x.id === l.id)
+      return s || { id: l.id, name: l.name, color: '#38bdf8', logo: '' }
+    })
+
+  let chosenDest = otherSites[0]?.id || ''
+  const dlg = modal(`Enviar traslado desde ${mySite.name}`, `
+    <form id="visual-tr-form" class="stack">
+      <div class="small muted">Origen automático: <strong style="color:${mySite.color || '#fff'}">Barra ${esc(mySite.name)}</strong></div>
+      <div class="stack" style="gap:8px">
+        <span class="small" style="font-weight:700">¿A qué discoteca vas a enviar?</span>
+        <div class="dest-logo-grid">
+          ${otherSites.map(s => `
+            <button type="button" class="dest-logo-btn ${s.id === chosenDest ? 'selected' : ''}" style="--dest-color:${s.color}" data-dest-site="${esc(s.id)}">
+              ${s.logo ? `<img src="../assets/logos/${esc(s.logo)}" alt="${esc(s.name)}">` : ''}
+              <span>${esc(s.name)}</span>
+            </button>`).join('')}
+        </div>
+      </div>
+      <div class="grid2">
+        <label class="field full">Producto
+          <select name="product" required>
+            ${view.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
+          </select>
+        </label>
+        <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="12" required></label>
+        <label class="field">Motivo (opcional)<input name="reason" placeholder="Opcional · Ej: Apoyo en servicio"></label>
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" data-cancel-vtr>Cancelar</button>
+        <button type="submit" class="btn primary">Registrar envío →</button>
+      </div>
+    </form>`, true)
+
+  dlg.querySelector('[data-cancel-vtr]').onclick = () => dlg.close()
+  dlg.querySelectorAll('[data-dest-site]').forEach(btn => {
+    btn.onclick = () => {
+      chosenDest = btn.dataset.destSite
+      dlg.querySelectorAll('[data-dest-site]').forEach(b => b.classList.toggle('selected', b.dataset.destSite === chosenDest))
+    }
+  })
+  dlg.querySelector('#visual-tr-form').onsubmit = e => {
+    e.preventDefault()
+    if (!chosenDest) return toast('Selecciona la discoteca de destino.', true)
+    const fd = new FormData(e.currentTarget)
+    const parsed = parseStrictQty(fd.get('qty'))
+    if (!parsed.ok || parsed.value < 1) return toast('Ingresa una cantidad válida (número entero mayor a 0).', true)
+    const prodId = String(fd.get('product'))
+    const reason = String(fd.get('reason') || '').trim() || 'Traslado entre barras'
+    mutate((raw, { uid, nowIso }) => {
+      const trId = uid('tr')
+      raw.transfers.unshift({
+        id: trId,
+        product: prodId,
+        qty: parsed.value,
+        from: mySiteId,
+        to: chosenDest,
+        status: 'transit',
+        reason,
+        sentBy: view.me.id,
+        sentAt: nowIso(),
+        receivedBy: null,
+        receivedAt: null
+      })
+      const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+      if (originShift) {
+        raw.moves.unshift({
+          id: uid('mv'),
+          location: mySiteId,
+          product: prodId,
+          shift: originShift.id,
+          kind: 'transferOut',
+          qty: parsed.value,
+          at: nowIso(),
+          user: view.me.id,
+          reason: `Traslado enviado a ${chosenDest} (${trId})`
+        })
+      }
+    })
+    dlg.close()
+    const destName = otherSites.find(s => s.id === chosenDest)?.name || chosenDest
+    toast(`Traslado enviado hacia ${destName}. Le aparecerá enseguida en su barra.`)
+    rerender()
+  }
+}
+
+function openRequestTransferModal(view, rerender) {
+  const mySiteId = view.me.locations[0]
+  const mySite = view.sites.find(s => s.id === mySiteId) || { id: mySiteId, name: mySiteId }
+  formModal(`Pedir producto para ${mySite.name}`, `
+    <div class="notice full">Tu solicitud le aparecerá de inmediato a las otras 3 barras. La barra que tenga disponibilidad podrá enviártelo con un clic.</div>
+    <label class="field full">¿Qué producto necesitas?
+      <select name="product" required>
+        ${view.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
+      </select>
+    </label>
+    <label class="field">Cantidad que pides (uds)<input name="qty" type="text" inputmode="numeric" value="2" required></label>
+    <label class="field">Motivo (opcional)<input name="reason" placeholder="Opcional · Ej: Nos quedamos sin stock"></label>
+  `, data => {
+    const parsed = parseStrictQty(data.qty)
+    if (!parsed.ok || parsed.value < 1) throw new Error('Ingresa una cantidad válida (número entero mayor a 0).')
+    mutate((raw, { uid, nowIso }) => {
+      raw.transfers.unshift({
+        id: uid('tr'),
+        product: data.product,
+        qty: parsed.value,
+        from: null,
+        to: mySiteId,
+        status: 'requested',
+        reason: (data.reason || '').trim() || 'Solicitud de apoyo a otras barras',
+        requestedBy: view.me.id,
+        requestedAt: nowIso(),
+        sentBy: null,
+        sentAt: null,
+        receivedBy: null,
+        receivedAt: null
+      })
+    })
+    toast('Solicitud enviada a las demás barras')
+    rerender()
+  }, 'Enviar solicitud')
+}
+
+function openTransferActionChooser(view, rerender) {
+  const dlg = modal('Traslado de mercancía', `
+    <div class="stack">
+      <p class="small muted">¿Qué vas a hacer en este traslado?</p>
+      <div class="grid2">
+        <button type="button" class="btn primary" id="tr-act-send" style="min-height:76px;flex-direction:column;gap:4px">
+          <span>Enviar a otra barra →</span>
+          <small style="font-weight:600;opacity:.85">Elige la discoteca destino</small>
+        </button>
+        <button type="button" class="btn ok-btn" id="tr-act-req" style="min-height:76px;flex-direction:column;gap:4px">
+          <span>Pedir / Recibir producto</span>
+          <small style="font-weight:600;opacity:.85">Avisar a las otras barras</small>
+        </button>
+      </div>
+    </div>`)
+  dlg.querySelector('#tr-act-send').onclick = () => { dlg.close(); openSendTransferModal(view, rerender) }
+  dlg.querySelector('#tr-act-req').onclick = () => { dlg.close(); openRequestTransferModal(view, rerender) }
+}
+
+function fulfillTransferRequest(view, trId, rerender) {
+  const mySiteId = view.me.locations[0]
+  mutate((raw, { uid, nowIso }) => {
+    const tr = raw.transfers.find(x => x.id === trId)
+    if (!tr || tr.status !== 'requested') return
+    tr.from = mySiteId
+    tr.status = 'transit'
+    tr.sentBy = view.me.id
+    tr.sentAt = nowIso()
+    const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+    if (originShift) {
+      raw.moves.unshift({
+        id: uid('mv'),
+        location: mySiteId,
+        product: tr.product,
+        shift: originShift.id,
+        kind: 'transferOut',
+        qty: tr.qty,
+        at: nowIso(),
+        user: view.me.id,
+        reason: `Traslado enviado a ${tr.to} (${tr.id})`
+      })
+    }
+  })
+  toast('Traslado enviado. La barra solicitante ya puede confirmar cuando le llegue.')
+  rerender()
+}
+
+function renderIncomingTransfersBanner(view) {
+  if (view.role !== 'bar') return ''
+  const mySiteId = view.me.locations[0]
+  const incoming = view.transfers.filter(t => t.status === 'transit' && t.to === mySiteId)
+  const openRequests = view.transfers.filter(t => t.status === 'requested' && t.to !== mySiteId)
+  if (!incoming.length && !openRequests.length) return ''
+
+  let html = ''
+  if (incoming.length) {
+    html += `
+      <section class="panel incoming-transfer-card stack">
+        <div class="between">
+          <div>
+            <span class="tag info">Traslado entrante por confirmar</span>
+            <h2 style="margin-top:6px">Te enviaron mercancía desde otra sede</h2>
+          </div>
+          <span class="tag info">${incoming.length} en camino</span>
+        </div>
+        <div class="stack" style="gap:10px">
+          ${incoming.map(t => {
+            const p = view.products.find(x => x.id === t.product)
+            const fromSite = SITES.find(s => s.id === t.from)
+            return `
+              <div class="verify-row">
+                <div class="row" style="gap:12px">
+                  ${productVisual(p, view.categories.indexOf(p?.category || 'Cervezas'))}
+                  <div>
+                    <strong>${esc(p?.name || t.product)} × ${fmt(t.qty)} uds</strong>
+                    <div class="small muted">Desde: <strong style="color:${fromSite?.color || '#fff'}">${esc(fromSite?.name || t.from)}</strong> · ${esc(t.reason)}</div>
+                  </div>
+                </div>
+                <button type="button" class="btn sm ok-btn" data-accept-incoming="${esc(t.id)}">${icon('check', 14)} Confirmar que llegó</button>
+              </div>`
+          }).join('')}
+        </div>
+      </section>`
+  }
+
+  if (openRequests.length) {
+    html += `
+      <section class="panel verify-card stack">
+        <div class="between">
+          <div>
+            <span class="tag warn">Solicitud de otra barra</span>
+            <h2 style="margin-top:6px">Otra discoteca está pidiendo producto</h2>
+          </div>
+          <span class="tag warn">${openRequests.length} solicitud(es)</span>
+        </div>
+        <div class="stack" style="gap:10px">
+          ${openRequests.map(t => {
+            const p = view.products.find(x => x.id === t.product)
+            const reqSite = SITES.find(s => s.id === t.to)
+            return `
+              <div class="verify-row">
+                <div class="row" style="gap:12px">
+                  ${productVisual(p, view.categories.indexOf(p?.category || 'Licores'))}
+                  <div>
+                    <strong>${esc(p?.name || t.product)} × ${fmt(t.qty)} uds</strong>
+                    <div class="small muted">Pide: <strong style="color:${reqSite?.color || '#fff'}">${esc(reqSite?.name || t.to)}</strong> · ${esc(t.reason)}</div>
+                  </div>
+                </div>
+                <button type="button" class="btn sm primary" data-fulfill-req="${esc(t.id)}">Enviar desde mi barra →</button>
+              </div>`
+          }).join('')}
+        </div>
+      </section>`
+  }
+  return html
+}
+
+function openStartSellingModal(view, site, shift, rerender) {
+  const dlg = modal(`Empezar a vender · ${site.name}`, `
+    <div class="stack">
+      <div class="notice ok">
+        <strong>¿Confirmas que vas a empezar a vender ahora en ${esc(site.name)}?</strong><br>
+        El sistema registrará la hora exacta de inicio de venta (${timeShort(new Date().toISOString())}). Durante la jornada recuerda registrar novedades (Recompra, Daño, Cortesía, E.A.) y transferencias.
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" data-cancel-sell>Cancelar</button>
+        <button type="button" class="btn primary" id="btn-confirm-sell">▶ Sí, empezar a vender</button>
+      </div>
+    </div>`)
+  dlg.querySelector('[data-cancel-sell]').onclick = () => dlg.close()
+  dlg.querySelector('#btn-confirm-sell').onclick = () => {
+    mutate((raw, { nowIso }) => {
+      const sh = raw.shifts.find(x => x.id === shift.id)
+      if (sh) {
+        sh.selling = true
+        sh.sellingStartedAt = nowIso()
+      }
+    })
+    dlg.close()
+    toast(`Venta iniciada en ${site.name}`)
+    rerender()
+  }
+}
+
+function openStartClosingModal(site, shift, onProceed) {
+  const started = shift.sellingStartedAt ? timeShort(shift.sellingStartedAt) : timeShort(shift.openedAt)
+  const nowStr = timeShort(new Date().toISOString())
+  const dlg = modal(`Hacer cierre · ${site.name}`, `
+    <div class="stack">
+      <div class="notice warn">
+        <strong>Estás a punto de registrar el cierre de hoy (${dateShort(shift.date)})</strong><br>
+        Período de venta: desde las <strong>${started}</strong> hasta ahora (<strong>${nowStr}</strong>).<br>
+        Al confirmar pasarás a la <strong>Hoja de Cierre</strong> para ingresar el conteo final (físico o por chapitas).
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" data-cancel-close-go>Volver</button>
+        <button type="button" class="btn primary" id="btn-go-hoja">Sí, ir a Hoja de Cierre →</button>
+      </div>
+    </div>`)
+  dlg.querySelector('[data-cancel-close-go]').onclick = () => dlg.close()
+  dlg.querySelector('#btn-go-hoja').onclick = () => { dlg.close(); onProceed() }
+}
+
+function openCloseBarSummaryModal(view, shift, rerender) {
+  const site = view.sites.find(s => s.id === shift.location)
+  const sm = shift.summary
+  const catRows = view.categories.map(cat => {
+    const rows = sm.sheet.filter(r => r.category === cat)
+    const before = rows.reduce((a, r) => a + (r.initial || 0), 0)
+    const after = rows.reduce((a, r) => a + (r.final ?? 0), 0)
+    const sold = rows.reduce((a, r) => a + (r.sold ?? 0), 0)
+    return { cat, before, after, sold }
+  })
+  const rem = REMIT_LABEL(sm.remittance)
+  const dlg = modal(`Confirmar cierre de barra · ${site?.name || shift.location}`, `
+    <div class="stack">
+      <div class="notice warn">
+        <strong>¿Confirmas que estás cerrando ${esc(site?.name || shift.location)} (${dateShort(shift.date)})?</strong><br>
+        Revisa el resumen de <strong>Antes vs. Ahora</strong> antes de cerrar definitivamente la jornada.
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Categoría</th><th class="right">Antes (Inicial)</th><th class="right">Ahora (Final)</th><th class="right">Vendido</th></tr></thead>
+          <tbody>
+            ${catRows.map(r => `<tr>
+              <td><strong>${esc(r.cat)}</strong></td>
+              <td class="right">${fmt(r.before)} uds</td>
+              <td class="right"><strong class="info">${fmt(r.after)} uds</strong></td>
+              <td class="right"><strong class="ok">${fmt(r.sold)} uds</strong></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="grid2">
+        <div class="metric"><span>Venta neta estimada</span><strong class="money">${money(sm.netSales)}</strong></div>
+        <div class="metric"><span>Transferencia a Dayana</span><strong><span class="tag ${rem.cls}">${rem.txt}</span></strong></div>
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" data-cancel-final-close>← Volver a revisar</button>
+        <button type="button" class="btn danger" id="btn-confirm-final-close">Sí, cerrar barra definitivamente</button>
+      </div>
+    </div>`, true)
+  dlg.querySelector('[data-cancel-final-close]').onclick = () => dlg.close()
+  dlg.querySelector('#btn-confirm-final-close').onclick = () => {
+    mutate((raw, { nowIso }) => {
+      const sh = raw.shifts.find(x => x.id === shift.id)
+      if (sh) {
+        sh.status = 'closed'
+        sh.closedAt = nowIso()
+      }
+    })
+    dlg.close()
+    toast(`Jornada cerrada en ${site?.name || shift.location}`)
+    rerender()
+  }
+}
+
+/* =====================================================================
+   1. TABLERO VISUAL POR SEDE (4 columnas en Admin/Owner, 3 columnas en Mi Barra)
+   ===================================================================== */
+export function renderBoardView(ctx) {
+  const { view, uiState } = ctx
+  const period = uiState.period || 'open'
+  const filterCat = uiState.filterCat || 'all-cat'
+  const isAdmin = view.role === 'admin'
+  const isBar = view.role === 'bar'
+
+  const renderTile = (site, shift, key) => {
+    const prods = view.products.filter(p => p.active && (p.category === key || p.id === key))
+    if (!prods.length) return ''
+    const rows = prods.map(p => {
+      const r = shift?.summary.sheet.find(x => x.product === p.id)
+      const val = r?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
+      const init = r?.initial ?? val
+      return { p, init, val }
+    })
+    const initSum = rows.reduce((a, x) => a + x.init, 0)
+    const valSum = rows.reduce((a, x) => a + x.val, 0)
+    const minSum = rows.reduce((a, x) => a + x.p.min, 0)
+    const warnSum = rows.reduce((a, x) => a + x.p.warn, 0)
+    const st = stockStatus(valSum, minSum, warnSum)
+    const pct = initSum > 0 ? Math.min(100, Math.round((valSum / initSum) * 100)) : (valSum > 0 ? 100 : 0)
+    const isSingle = key === prods[0].id
+    const catIdx = view.categories.indexOf(prods[0].category)
+
+    return `
+      <button type="button" class="stock-tile ${st}" data-open-detail="${esc(site.id)}|${esc(key)}">
+        <div class="row" style="align-items:center;gap:12px;flex-wrap:nowrap">
+          ${productVisual(isSingle ? prods[0] : null, catIdx, prods[0].category)}
+          <div style="flex:1;min-width:0">
+            <div class="tile-top">
+              <span class="tile-name">${esc(isSingle ? prods[0].name : key)}</span>
+              ${isSingle ? `<span class="small muted">${esc(prods[0].size)}</span>` : ''}
+            </div>
+            <div class="comparison">
+              <span><small>${period === 'open' ? 'Inicial' : 'Vie'}</small><strong>${fmt(initSum)}</strong></span>
+              ${icon('arrow-right', 20)}
+              <span><small>${period === 'open' ? 'Ahora' : 'Cierre'}</small><strong>${fmt(valSum)}</strong></span>
+            </div>
+          </div>
+        </div>
+        <span class="track"><span style="width:${pct}%"></span></span>
+      </button>`
+  }
+
+  // Vista integrada de 3 columnas en computador para Jefe de Barra (Mi Barra)
+  if (isBar && view.sites.length === 1) {
+    const site = view.sites[0]
+    const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
+    const shift = period === 'open' ? (openShift || view.shifts.find(sh => sh.location === site.id))
+      : (view.shifts.find(sh => sh.location === site.id && sh.status === 'closed') || openShift)
+    const keys = filterCat === 'all-cat'
+      ? view.categories
+      : filterCat === 'critical'
+        ? view.products.filter(p => (shift?.summary.sheet.find(x => x.product === p.id)?.final ?? 0) <= p.min).map(p => p.id)
+        : view.products.filter(p => p.category === filterCat).map(p => p.id)
+    const tiles = keys.map(k => renderTile(site, shift, k)).join('')
+    const isSelling = openShift?.selling
+
+    return `
+      <div class="stack">
+        ${renderBarAuditAlerts(view)}
+        ${renderIncomingTransfersBanner(view)}
+        ${renderPendingDeliveriesBanner(view)}
+
+        <article class="venue-wide" style="--brand:${site.color};--back:${site.gradient}">
+          <div class="venue-wide-head">
+            <div class="venue-wide-brand">
+              <img src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
+              <div>
+                <div class="eyebrow" style="color:${site.color}">${esc(site.concept)}</div>
+                <h1 style="margin-top:2px">${esc(site.name)}</h1>
+                <div class="row small muted" style="gap:8px;margin-top:4px">
+                  <span class="status-dot ${isSelling ? 'live' : ''}"><i></i> ${isSelling ? `Vendiendo desde ${timeShort(openShift.sellingStartedAt)}` : 'En preparación (aún no inicia venta)'}</span>
+                  <span>·</span>
+                  <span>Responsable: <strong style="color:#fff">${esc(view.me.name)}</strong></span>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              ${openShift && !isSelling ? `<button type="button" class="btn primary" id="btn-start-selling">▶ Empezar a vender</button>` : ''}
+              <select id="board-filter" aria-label="Filtrar categoría">
+                <option value="all-cat" ${filterCat === 'all-cat' ? 'selected' : ''}>Todas las categorías (3)</option>
+                <option value="critical" ${filterCat === 'critical' ? 'selected' : ''}>Solo stock crítico</option>
+                ${view.categories.map(c => `<option value="${esc(c)}" ${filterCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              </select>
+              <select id="board-period" aria-label="Período">
+                <option value="open" ${period === 'open' ? 'selected' : ''}>En vivo (Jornada actual)</option>
+                <option value="closed" ${period === 'closed' ? 'selected' : ''}>Último cierre</option>
+              </select>
+            </div>
+          </div>
+
+          ${openShift ? `
+            <div class="stack" style="gap:8px">
+              <div class="eyebrow">Novedades de la noche (uso rápido)</div>
+              <div class="novelty-bar">
+                <button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span><small>Compra emergencia</small></button>
+                <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span><small>Botella rota</small></button>
+                <button type="button" class="novelty-btn" data-quick-move="gift"><span>Cortesía</span><small>Obsequio autorizado</small></button>
+                <button type="button" class="novelty-btn" data-quick-move="in"><span>E.A.</span><small>Entrada adicional</small></button>
+                <button type="button" class="novelty-btn" id="btn-quick-transfer"><span>Traslado</span><small>Enviar o recibir</small></button>
+              </div>
+            </div>` : ''}
+
+          <div class="tile-grid-3">${tiles || '<div class="empty full">Sin productos para este filtro</div>'}</div>
+
+          ${openShift && isSelling ? `
+            <div class="closure-cards">
+              <div class="closure-card">
+                <div>
+                  <h3>Cierre diario</h3>
+                  <p>Registra el conteo final de esta noche (viernes, sábado o domingo) en la Hoja de Cierre.</p>
+                </div>
+                <button type="button" class="btn primary" id="btn-start-closing">${icon('clipboard-list', 16)} Hacer cierre</button>
+              </div>
+              <div class="closure-card weekly">
+                <div>
+                  <h3>Cierre semanal</h3>
+                  <p>Cierre definitivo de la barra al terminar el fin de semana, con resumen Antes vs. Ahora.</p>
+                </div>
+                <button type="button" class="btn danger" id="btn-bar-close-now">Cerrar barra</button>
+              </div>
+            </div>` : ''}
+        </article>
+      </div>`
+  }
+
+  const columns = view.sites.map(site => {
+    const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
+    const closedShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'closed')
+    const shift = period === 'open' ? (openShift || closedShift) : (closedShift || openShift)
+    const manager = view.users.find(u => u.id === shift?.user)
+    const needsInitial = isAdmin && openShift && !openShift.initialDelivered
+    const keys = filterCat === 'all-cat'
+      ? view.categories
+      : filterCat === 'critical'
+        ? view.products.filter(p => {
+            const r = shift?.summary.sheet.find(x => x.product === p.id)
+            const val = r?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
+            return val <= p.min
+          }).map(p => p.id)
+        : view.products.filter(p => p.category === filterCat).map(p => p.id)
+
+    const tiles = keys.map(k => renderTile(site, shift, k)).join('')
+    const initials = (manager?.name || 'S').split(' ').map(x => x[0]).join('').slice(0, 2)
+
+    return `
+      <article class="venue" style="--brand:${site.color};--back:${site.gradient}">
+        ${isAdmin && !needsInitial ? `<button type="button" class="venue-deliver-btn" data-deliver-site="${esc(site.id)}" title="Aportar inventario adicional a ${esc(site.name)}">+</button>` : ''}
+        <div class="venue-head">
+          <span>${esc(site.concept)}</span>
+          <h2>${esc(site.name)}</h2>
+          <img class="venue-logo" src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
+        </div>
+        <div class="tile-list">
+          ${tiles || '<div class="empty">Sin productos críticos en esta sede</div>'}
+        </div>
+        ${needsInitial ? `<button type="button" class="venue-init-btn" data-deliver-site="${esc(site.id)}">+ Sumar inventario inicial</button>` : ''}
+        ${isAdmin && closedShift ? `<button type="button" class="venue-closure-btn" data-jump-audit="${esc(site.id)}"><span>Cierre ${dateShort(closedShift.date)} · Revisar</span><span>→</span></button>` : ''}
+        <div class="duty">
+          <span class="duty-avatar">${esc(initials)}</span>
+          <span class="responsible">
+            <small>Atendido por</small>
+            <strong>${esc(manager?.name || 'Sin asignar')}</strong>
+          </span>
+          <span class="status-dot ${shift?.status === 'open' ? 'live' : ''}">
+            <i></i> ${shift?.status === 'open' ? 'En turno' : 'Cerrada'}
+          </span>
+        </div>
+      </article>`
+  }).join('')
+
+  return `
+    <div class="stack">
+      ${renderBarAuditAlerts(view)}
+      ${renderPendingDeliveriesBanner(view)}
+
+      <div class="between">
+        <div>
+          <h1>Inventario por sede</h1>
+          <div class="row caption" style="margin-top:4px;gap:8px">
+            <span class="pulse"></span>
+            <span>Actualizado ${timeShort(view.updatedAt)}</span>
+            <span>·</span>
+            <span>${view.sites.length} sedes en Cartagena</span>
+          </div>
+        </div>
+        <div class="row">
+          <select id="board-filter" aria-label="Filtrar categoría">
+            <option value="all-cat" ${filterCat === 'all-cat' ? 'selected' : ''}>Todas las categorías (3)</option>
+            <option value="critical" ${filterCat === 'critical' ? 'selected' : ''}>Solo stock crítico</option>
+            ${view.categories.map(c => `<option value="${esc(c)}" ${filterCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+          <select id="board-period" aria-label="Período">
+            <option value="open" ${period === 'open' ? 'selected' : ''}>En vivo (Jornada actual)</option>
+            <option value="closed" ${period === 'closed' ? 'selected' : ''}>Último cierre confirmado</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="venues" style="--columns:${Math.min(4, view.sites.length)}">${columns}</div>
+
+      <div class="between small muted">
+        <div class="row" style="gap:16px">
+          <span><strong class="ok">●</strong> Suficiente</span>
+          <span><strong class="warn">●</strong> Aviso (revisar pedido)</span>
+          <span><strong class="bad">●</strong> Crítico (reponer urgente)</span>
+        </div>
+        <span>Pulsa cualquier tarjeta para ver el detalle producto por producto</span>
+      </div>
+    </div>`
+}
+
+export function bindBoardEvents(ctx) {
+  const { view, uiState, rerender } = ctx
+  const f = document.getElementById('board-filter')
+  const p = document.getElementById('board-period')
+  if (f) f.onchange = e => { uiState.filterCat = e.target.value; rerender() }
+  if (p) p.onchange = e => { uiState.period = e.target.value; rerender() }
+
+  // Botón (+) o "+ Sumar inventario inicial" de José en cada sede
+  document.querySelectorAll('[data-deliver-site]').forEach(btn => {
+    btn.onclick = () => openDeliveryModal(view, btn.dataset.deliverSite, rerender)
+  })
+
+  // Saltar desde el panel de 4 sedes de José directo a Revisión de Cierres de esa sede
+  document.querySelectorAll('[data-jump-audit]').forEach(btn => {
+    btn.onclick = () => {
+      uiState.location = btn.dataset.jumpAudit
+      uiState.auditSelected = true
+      uiState.shiftId = null
+      uiState.tab = 'barra'
+      history.replaceState(null, '', '#barra')
+      rerender()
+    }
+  })
+
+  // Acciones integradas de Mi Barra (Empezar a vender, Hacer cierre, Cerrar barra, Novedades rápidas)
+  if (view.role === 'bar' && view.sites.length === 1) {
+    const site = view.sites[0]
+    const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
+    const sellBtn = document.getElementById('btn-start-selling')
+    if (sellBtn && openShift) sellBtn.onclick = () => openStartSellingModal(view, site, openShift, rerender)
+
+    const closeGoBtn = document.getElementById('btn-start-closing')
+    if (closeGoBtn && openShift) {
+      closeGoBtn.onclick = () => openStartClosingModal(site, openShift, () => {
+        uiState.tab = 'hoja'
+        history.replaceState(null, '', '#hoja')
+        rerender()
+      })
+    }
+
+    const barCloseBtn = document.getElementById('btn-bar-close-now')
+    if (barCloseBtn && openShift) barCloseBtn.onclick = () => openCloseBarSummaryModal(view, openShift, rerender)
+
+    document.querySelectorAll('[data-quick-move]').forEach(btn => {
+      btn.onclick = () => {
+        if (!openShift) return toast('No hay jornada abierta en esta barra.', true)
+        openQuickMoveModal(view, site.id, openShift.id, btn.dataset.quickMove, rerender, true)
+      }
+    })
+
+    const qTrBtn = document.getElementById('btn-quick-transfer')
+    if (qTrBtn) qTrBtn.onclick = () => openTransferActionChooser(view, rerender)
+
+    document.querySelectorAll('[data-fulfill-req]').forEach(btn => {
+      btn.onclick = () => fulfillTransferRequest(view, btn.dataset.fulfillReq, rerender)
+    })
+
+    document.querySelectorAll('[data-accept-incoming]').forEach(btn => {
+      btn.onclick = () => {
+        const id = btn.dataset.acceptIncoming
+        mutate((raw, { uid, nowIso }) => {
+          const tr = raw.transfers.find(x => x.id === id)
+          if (!tr || tr.status !== 'transit') return
+          tr.status = 'received'
+          tr.receivedBy = view.me.id
+          tr.receivedAt = nowIso()
+          const openSh = raw.shifts.find(sh => sh.location === tr.to && sh.status === 'open')
+          if (openSh) {
+            raw.moves.unshift({
+              id: uid('mv'),
+              location: tr.to,
+              product: tr.product,
+              shift: openSh.id,
+              kind: 'transferIn',
+              qty: tr.qty,
+              at: nowIso(),
+              user: view.me.id,
+              reason: `Traslado recibido de ${tr.from} (${tr.id})`
+            })
+            if (openSh.lines[tr.product]?.final != null) openSh.lines[tr.product].final += tr.qty
+          }
+        })
+        toast('Traslado recibido y sumado a tu barra')
+        rerender()
+      }
+    })
+  }
+
+  // Verificación ✓ / ✕ en Mi Barra
+  document.querySelectorAll('[data-del-check]').forEach(btn => {
+    btn.onclick = () => {
+      const [delId, idxStr, status] = btn.dataset.delCheck.split('|')
+      const idx = parseInt(idxStr, 10)
+      if (status === 'ok') {
+        mutate(raw => {
+          const del = raw.deliveries.find(d => d.id === delId)
+          if (!del) return
+          del.items[idx].check = 'ok'
+          del.items[idx].qtyReceived = del.items[idx].qtySent
+          del.items[idx].note = ''
+        })
+        rerender()
+      } else {
+        const del = view.deliveries.find(d => d.id === delId)
+        const item = del?.items[idx]
+        const prod = view.products.find(x => x.id === item?.product)
+        formModal(`Reportar diferencia · ${prod?.name || ''}`, `
+          <div class="notice full">José registró <strong>${fmt(item.qtySent)} unidades</strong> enviadas. Indica cuántas llegaron realmente para arrancar con el saldo físico exacto.</div>
+          <label class="field">Cantidad real recibida<input name="qtyReceived" type="number" min="0" value="${item.qtyReceived ?? item.qtySent}" required></label>
+          <label class="field">Observación para José<input name="note" value="${esc(item.note || '')}" placeholder="Ej: Faltó 1 botella en la caja" required></label>
+        `, data => {
+          mutate(raw => {
+            const target = raw.deliveries.find(d => d.id === delId)
+            target.items[idx].check = 'diff'
+            target.items[idx].qtyReceived = Math.max(0, parseInt(data.qtyReceived, 10) || 0)
+            target.items[idx].note = data.note.trim()
+          })
+          toast('Diferencia anotada. Se notificará a José al confirmar.')
+          rerender()
+        }, 'Guardar diferencia')
+      }
+    }
+  })
+
+  document.querySelectorAll('[data-confirm-delivery]').forEach(btn => {
+    btn.onclick = () => {
+      const del = view.deliveries.find(d => d.id === btn.dataset.confirmDelivery)
+      if (del) openConfirmReceiptModal(view, del, rerender)
+    }
+  })
+
+  // Modal de detalle por producto al tocar tarjeta
+  document.querySelectorAll('[data-open-detail]').forEach(btn => {
+    btn.onclick = () => {
+      const [siteId, key] = btn.dataset.openDetail.split('|')
+      const site = view.sites.find(s => s.id === siteId)
+      const period = uiState.period || 'open'
+      const shift = view.shifts.find(sh => sh.location === siteId && sh.status === period)
+        || view.shifts.find(sh => sh.location === siteId)
+      const rows = (shift?.summary.sheet || []).filter(r => r.category === key || r.product === key)
+      modal(`${site.name} · ${rows.length === 1 ? rows[0].name : key}`, `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Producto</th><th class="right">Inicial</th><th class="right">Actual</th><th class="right">Venta</th><th class="right">Valor</th></tr></thead>
+            <tbody>
+              ${rows.map(r => {
+                const st = stockStatus(r.final, r.min, r.warn)
+                const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
+                return `<tr>
+                  <td>
+                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                      ${productVisual(r, view.categories.indexOf(r.category))}
+                      <div><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.size)}</div></div>
+                    </div>
+                  </td>
+                  <td class="right">${fmt(r.initial)}</td>
+                  <td class="right"><strong class="${cls}">${fmt(r.final)}</strong></td>
+                  <td class="right">${fmt(r.sold)}</td>
+                  <td class="right money">${money(r.amount)}</td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>`, true)
+    }
+  })
+}
+
+/* =====================================================================
+   2. HOJA DE CIERRE (antes Hoja de Barra)
+   ===================================================================== */
+function renderBarAuditAlerts(view) {
+  if (view.role !== 'bar') return ''
+  const diffs = []
+  for (const sh of view.shifts) {
+    const audits = sh.audits || {}
+    for (const [prodId, au] of Object.entries(audits)) {
+      if (au.check === 'diff') {
+        const p = view.products.find(x => x.id === prodId)
+        diffs.push({ date: sh.date, prodName: p?.name || prodId, reported: sh.lines[prodId]?.final, actual: au.actualQty, note: au.note })
+      }
+    }
+  }
+  if (!diffs.length) return ''
+  return `
+    <div class="notice bad stack" style="gap:6px">
+      <strong>Revisión de José: se encontraron ${diffs.length} diferencia(s) en tu cierre</strong>
+      ${diffs.map(d => `<div class="small">• <strong>${esc(d.prodName)}</strong> (${dateShort(d.date)}): reportaste <strong>${fmt(d.reported)}</strong>, José encontró <strong>${fmt(d.actual)}</strong> — "${esc(d.note)}"</div>`).join('')}
+    </div>`
+}
+
+export function renderSheetView(ctx) {
+  const { view, uiState } = ctx
+  const isAdmin = view.role === 'admin'
+  const isBar = view.role === 'bar'
+
+  // Para José (Admin), mostrar primero las 4 sedes para elegir qué cierre revisar
+  if (isAdmin && !uiState.auditSelected) {
+    const cards = view.sites.map(site => {
+      const closedShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'closed')
+      const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
+      const target = closedShift || openShift
+      const manager = view.users.find(u => u.id === target?.user)
+      const audits = Object.values(target?.audits || {})
+      const okCount = audits.filter(a => a.check === 'ok').length
+      const diffCount = audits.filter(a => a.check === 'diff').length
+      const sm = target?.summary
+      return `
+        <article class="venue" style="--brand:${site.color};--back:${site.gradient}">
+          <div class="venue-head">
+            <span>${esc(site.concept)}</span>
+            <h2>${esc(site.name)}</h2>
+            <img class="venue-logo" src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
+          </div>
+          <div class="tile-list">
+            <div class="fin-tile"><div><small>Último cierre</small><strong>${target ? dateShort(target.date) : 'Sin cierre'}</strong></div><span class="tag ${closedShift ? 'ok' : 'warn'}">${closedShift ? 'Cerrado' : 'En curso'}</span></div>
+            <div class="fin-tile"><div><small>Venta neta reportada</small><strong class="money">${money(sm?.netSales)}</strong></div><span class="small muted">${esc(manager?.name || '—')}</span></div>
+            <div class="fin-tile"><div><small>Revisión física</small><strong>${okCount} ✓ · <span class="${diffCount ? 'bad' : 'muted'}">${diffCount} ✕</span></strong></div><span class="small muted">de ${view.products.length}</span></div>
+          </div>
+          <button type="button" class="btn primary" style="--role-color:${site.color};color:#090c14;width:100%" data-pick-audit-site="${esc(site.id)}">Revisar cierre de ${esc(site.name)} →</button>
+        </article>`
+    }).join('')
+
+    return `
+      <div class="stack">
+        <div>
+          <h1>Revisión de Cierres por Sede</h1>
+          <p class="muted small">Selecciona una discoteca para revisar el conteo final reportado por su jefe de barra y marcar <strong>✓</strong> o <strong>✕</strong>.</p>
+        </div>
+        <div class="venues" style="--columns:4">${cards}</div>
+      </div>`
+  }
+
+  const barLocs = view.locations.filter(l => l.kind === 'bar')
+  if (!uiState.location || !barLocs.some(l => l.id === uiState.location)) {
+    uiState.location = barLocs[0]?.id
+  }
+  const locShifts = view.shifts.filter(sh => sh.location === uiState.location)
+  if (!uiState.shiftId || !locShifts.some(sh => sh.id === uiState.shiftId)) {
+    uiState.shiftId = (isAdmin
+      ? (locShifts.find(sh => sh.status === 'closed') || locShifts[0])
+      : (locShifts.find(sh => sh.status === 'open') || locShifts[0])
+    )?.id
+  }
+  const shift = locShifts.find(sh => sh.id === uiState.shiftId)
+  const s = shift?.summary
+  const editable = isBar && shift?.status === 'open'
+  const transitHere = isBar ? view.transfers.filter(t => t.status === 'transit' && t.to === uiState.location) : []
+  const audits = shift?.audits || {}
+
+  return `
+    <div class="stack">
+      ${renderBarAuditAlerts(view)}
+
+      <div class="between">
+        <div>
+          ${isAdmin ? `<button type="button" class="btn sm ghost" id="btn-audit-back" style="margin-bottom:8px">← Volver a las 4 sedes</button>` : ''}
+          <h1>${isAdmin ? `Revisión de Cierre · ${esc(view.sites.find(x => x.id === uiState.location)?.name || '')}` : 'Hoja de Cierre'}</h1>
+          <p class="muted small">
+            ${isAdmin
+              ? 'Verifica físicamente lo que reportó el jefe de barra que quedó al cierre. Marca ✓ si coincide o ✕ para registrar la corrección y notificar a la barra.'
+              : `Registra aquí el conteo final correspondiente a la jornada del ${shift ? dateShort(shift.date) : 'día'}.`}
+          </p>
+        </div>
+        <div class="row">
+          ${barLocs.length > 1 ? `
+            <select id="sheet-loc" aria-label="Sede">
+              ${barLocs.map(l => `<option value="${esc(l.id)}" ${l.id === uiState.location ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
+            </select>` : ''}
+          <select id="sheet-shift" aria-label="Jornada">
+            ${locShifts.map(sh => `<option value="${esc(sh.id)}" ${sh.id === shift?.id ? 'selected' : ''}>${dateShort(sh.date)} · ${sh.status === 'open' ? 'En curso' : 'Cerrada'}</option>`).join('')}
+          </select>
+          ${editable ? `<button type="button" class="btn primary" id="btn-add-move">${icon('plus', 16)} Registrar novedad</button>` : ''}
+        </div>
+      </div>
+
+      ${transitHere.length ? `<div class="notice warn"><strong>Aviso antes de cerrar:</strong> Tienes ${transitHere.length} traslado(s) en tránsito hacia esta barra sin confirmar recepción. Confírmalos en la pestaña <strong>Traslados</strong> para que el cuadre no salga descuadrado.</div>` : ''}
+
+      ${shift ? (isAdmin ? `
+        <div class="notice">
+          <strong>Revisión semanal simplificada:</strong> aquí solo ves lo que reportó el jefe de barra que quedó al cierre final. Marca <strong>✓</strong> si coincide físicamente o <strong>✕</strong> para anotar la diferencia. El informe completo (entradas, bajas, ventas y costos) está disponible en la pestaña <strong>Informes</strong>.
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Producto</th>
+                <th class="right">Final reportado por barra</th>
+                <th class="right">Revisión José (✓ / ✕)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${s.sheet.map(r => {
+                const au = audits[r.product]
+                return `<tr>
+                  <td>
+                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                      ${productVisual(r, view.categories.indexOf(r.category))}
+                      <div>
+                        <strong>${esc(r.name)}</strong>
+                        <div class="small muted">${esc(r.category)} · ${esc(r.size)}</div>
+                        ${au?.check === 'diff' ? `<div class="small bad">José encontró: <strong>${fmt(au.actualQty)}</strong> (${esc(au.note)})</div>` : ''}
+                      </div>
+                    </div>
+                  </td>
+                  <td class="right"><strong style="font-size:1.15rem">${fmt(r.final)}</strong> <span class="small muted">uds</span></td>
+                  <td class="right">
+                    <div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:nowrap">
+                      <button type="button" class="chk-btn yes ${au?.check === 'ok' ? 'active' : ''}" style="width:36px;height:36px" title="Coincide físicamente" data-audit-prod="${esc(r.product)}|ok">✓</button>
+                      <button type="button" class="chk-btn no ${au?.check === 'diff' ? 'active' : ''}" style="width:36px;height:36px" title="No coincide · anotar corrección" data-audit-prod="${esc(r.product)}|diff">✕</button>
+                    </div>
+                  </td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : `
+        <div class="grid4">
+          <div class="metric"><span>Estado</span><strong><span class="tag ${shift.status === 'open' ? 'ok' : ''}">${shift.status === 'open' ? 'Jornada abierta' : 'Cerrada'}</span></strong><small>Responsable: ${esc(view.users.find(u => u.id === shift.user)?.name || '—')}</small></div>
+          <div class="metric highlight"><span>Venta a precio lista</span><strong class="money">${money(s.gross)}</strong><small>${s.sheet.reduce((a, r) => a + (r.sold || 0), 0)} uds vendidas</small></div>
+          <div class="metric"><span>Venta neta</span><strong class="money ok">${money(s.netSales)}</strong><small>Descuentos: ${money(s.discounts)}</small></div>
+          <div class="metric"><span>Saldo esperado</span><strong class="money">${money(s.expectedCollection)}</strong><small>Sin acceso a costos internos</small></div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Producto</th>
+                <th class="right">Inicial</th>
+                <th class="right">Entradas</th>
+                <th class="right">Bajas</th>
+                <th class="right">Disp.</th>
+                <th class="right">Final (cierre)</th>
+                <th>Conteo</th>
+                <th class="right">Venta</th>
+                <th class="right">Precio</th>
+                <th class="right">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${s.sheet.map(r => {
+                const st = stockStatus(r.final, r.min, r.warn)
+                const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
+                const entradas = r.in + r.buy + r.transferIn
+                const bajas = r.transferOut + r.damage + r.gift
+                return `<tr>
+                  <td>
+                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                      ${productVisual(r, view.categories.indexOf(r.category))}
+                      <div><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.category)} · ${esc(r.size)}</div></div>
+                    </div>
+                  </td>
+                  <td class="right">${fmt(r.initial)}</td>
+                  <td class="right ${entradas ? 'ok' : 'muted'}">${entradas ? '+' + fmt(entradas) : '0'}</td>
+                  <td class="right ${bajas ? 'bad' : 'muted'}">${bajas ? '-' + fmt(bajas) : '0'}</td>
+                  <td class="right"><strong>${fmt(r.total)}</strong></td>
+                  <td class="right">
+                    ${editable
+                      ? `<input type="text" inputmode="numeric" class="inline-num" data-final-prod="${esc(r.product)}" value="${r.final ?? ''}">`
+                      : `<strong class="${cls}">${fmt(r.final)}</strong>`}
+                  </td>
+                  <td>
+                    ${editable
+                      ? `<select data-method-prod="${esc(r.product)}" style="min-height:34px;padding:4px 8px;font-size:.78rem">
+                          <option value="physical" ${r.method === 'physical' ? 'selected' : ''}>Físico</option>
+                          <option value="caps" ${r.method === 'caps' ? 'selected' : ''}>Chapitas</option>
+                        </select>`
+                      : `<span class="tag">${r.method === 'caps' ? 'Chapitas' : 'Físico'}</span>`}
+                  </td>
+                  <td class="right ${r.issue ? 'bad' : ''}"><strong>${fmt(r.sold)}</strong></td>
+                  <td class="right money muted">${money(r.price)}</td>
+                  <td class="right money"><strong>${money(r.amount)}</strong></td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `) : '<div class="empty">No hay jornadas registradas para esta barra.</div>'}
+    </div>`
+}
+
+export function bindSheetEvents(ctx) {
+  const { view, uiState, rerender } = ctx
+  document.querySelectorAll('[data-pick-audit-site]').forEach(btn => {
+    btn.onclick = () => {
+      uiState.location = btn.dataset.pickAuditSite
+      uiState.auditSelected = true
+      uiState.shiftId = null
+      rerender()
+    }
+  })
+  const backBtn = document.getElementById('btn-audit-back')
+  if (backBtn) backBtn.onclick = () => { uiState.auditSelected = false; rerender() }
+
+  const locEl = document.getElementById('sheet-loc')
+  const shEl = document.getElementById('sheet-shift')
+  if (locEl) locEl.onchange = e => { uiState.location = e.target.value; uiState.shiftId = null; rerender() }
+  if (shEl) shEl.onchange = e => { uiState.shiftId = e.target.value; rerender() }
+
+  document.querySelectorAll('[data-final-prod]').forEach(inp => {
+    inp.onchange = () => {
+      const parsed = parseStrictQty(inp.value)
+      if (!parsed.ok) {
+        inp.classList.add('input-invalid')
+        return toast('Dato inválido: solo se permiten números enteros positivos (0 o mayor). No uses negativos ni letras.', true)
+      }
+      inp.classList.remove('input-invalid')
+      const val = parsed.empty ? null : parsed.value
+      const prodId = inp.dataset.finalProd
+      mutate((raw, { nowIso }) => {
+        const sh = raw.shifts.find(x => x.id === uiState.shiftId)
+        if (!sh) return
+        sh.lines[prodId].final = val
+        sh.lines[prodId].at = nowIso()
+        if (val != null && raw.stock[sh.location]?.[prodId]) {
+          raw.stock[sh.location][prodId].qty = val
+          raw.stock[sh.location][prodId].at = nowIso()
+        }
+      })
+      toast('Conteo de cierre actualizado')
+      rerender()
+    }
+  })
+
+  // Revisión física de José (✓ / ✕) sobre el cierre reportado por la barra
+  document.querySelectorAll('[data-audit-prod]').forEach(btn => {
+    btn.onclick = () => {
+      const [prodId, status] = btn.dataset.auditProd.split('|')
+      const shift = view.shifts.find(x => x.id === uiState.shiftId)
+      const prod = view.products.find(p => p.id === prodId)
+      if (!shift) return
+      if (status === 'ok') {
+        mutate((raw, { nowIso }) => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          sh.audits ??= {}
+          sh.audits[prodId] = { check: 'ok', actualQty: sh.lines[prodId]?.final ?? 0, note: '', at: nowIso(), by: view.me.id }
+        })
+        toast(`${prod?.name || 'Producto'} verificado ✓`)
+        rerender()
+      } else {
+        const reported = shift.lines[prodId]?.final ?? 0
+        const prev = shift.audits?.[prodId]
+        formModal(`Reportar diferencia en cierre · ${prod?.name || ''}`, `
+          <div class="notice full">La barra reportó <strong>${fmt(reported)} unidades</strong> al cierre. Indica cuántas encontraste físicamente y qué pasó. Esto le aparecerá al jefe de barra.</div>
+          <label class="field">Cantidad real encontrada<input name="actualQty" type="text" inputmode="numeric" value="${prev?.actualQty ?? reported}" required></label>
+          <label class="field">¿Qué pasó? (motivo)<input name="note" value="${esc(prev?.note || '')}" placeholder="Ej: Faltan 2 botellas en nevera" required></label>
+        `, data => {
+          const parsed = parseStrictQty(data.actualQty)
+          if (!parsed.ok || parsed.empty) throw new Error('Ingresa un número entero positivo (sin negativos ni letras).')
+          mutate((raw, { nowIso }) => {
+            const sh = raw.shifts.find(x => x.id === shift.id)
+            sh.audits ??= {}
+            sh.audits[prodId] = { check: 'diff', actualQty: parsed.value, note: data.note.trim(), at: nowIso(), by: view.me.id }
+          })
+          toast('Diferencia registrada y notificada al jefe de barra')
+          rerender()
+        }, 'Guardar corrección')
+      }
+    }
+  })
+
+  document.querySelectorAll('[data-method-prod]').forEach(sel => {
+    sel.onchange = () => {
+      const prodId = sel.dataset.methodProd
+      mutate(raw => {
+        const sh = raw.shifts.find(x => x.id === uiState.shiftId)
+        if (sh) sh.lines[prodId].method = sel.value
+      })
+      toast('Método de conteo actualizado')
+      rerender()
+    }
+  })
+
+  const addBtn = document.getElementById('btn-add-move')
+  if (addBtn) {
+    addBtn.onclick = () => openQuickMoveModal(view, uiState.location, uiState.shiftId, 'damage', rerender, false)
+  }
+}
+
+/* =====================================================================
+   3. TRASLADOS DIRECTOS BARRA -> BARRA (sin bloqueo de aprobación)
+   ===================================================================== */
+export function renderTransfersView(ctx) {
+  const { view } = ctx
+  const isAdmin = view.role === 'admin'
+  const canSend = view.role === 'bar' // Solo los jefes de barra registran traslados; José solo consulta notificaciones
+  const allLocs = [...view.allBarLocations, ...view.locations]
+  const locName = id => allLocs.find(l => l.id === id)?.name || id
+  const prodName = id => view.products.find(p => p.id === id)?.name || id
+  const userName = id => view.users.find(u => u.id === id)?.name || '—'
+
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Traslados entre barras</h1>
+          <p class="muted small">
+            ${isAdmin
+              ? 'Notificaciones y trazabilidad en vivo de traslados entre sedes (no requieren tu aprobación para no frenar la noche).'
+              : 'Registra aquí cuando envíes producto a otra sede o confirma con ✓ cuando recibas un envío.'}
+          </p>
+        </div>
+        ${canSend ? `<button type="button" class="btn primary" id="btn-new-transfer">${icon('send', 16)} Traslado (Enviar / Pedir)</button>` : ''}
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Producto</th>
+              <th class="right">Cant.</th>
+              <th>Origen → Destino</th>
+              <th>Motivo</th>
+              <th>Estado</th>
+              <th class="right">Acción</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${view.transfers.length ? view.transfers.map(t => {
+              const st = TRANSFER_LABELS[t.status] || { txt: t.status, cls: '' }
+              const isDest = view.me.locations.includes(t.to)
+              let actionBtn = `<span class="small ok">✓ Recibido ${t.receivedAt ? '· ' + timeShort(t.receivedAt) : ''}</span>`
+              if (t.status === 'requested') {
+                actionBtn = !isAdmin && !isDest
+                  ? `<button type="button" class="btn sm primary" data-tr-fulfill="${esc(t.id)}">Enviar desde mi barra →</button>`
+                  : '<span class="small info">Esperando barra con stock</span>'
+              } else if (t.status === 'transit') {
+                actionBtn = isDest
+                  ? `<button type="button" class="btn sm ok-btn" data-tr-receive="${esc(t.id)}">${icon('check', 14)} Confirmar que llegó</button>`
+                  : '<span class="small warn">Esperando confirmación en sede destino</span>'
+              }
+              return `<tr>
+                <td>
+                  <div class="row" style="gap:10px;flex-wrap:nowrap">
+                    ${productVisual(view.products.find(x => x.id === t.product), 0)}
+                    <div><strong>${esc(prodName(t.product))}</strong><div class="small muted">${t.status === 'requested' ? `Pidió: ${esc(userName(t.requestedBy))}` : `Envió: ${esc(userName(t.sentBy))}`}</div></div>
+                  </div>
+                </td>
+                <td class="right"><strong>${fmt(t.qty)}</strong></td>
+                <td>${t.from ? esc(locName(t.from)) : '<span class="info">Otras barras</span>'} <span class="muted">→</span> <strong>${esc(locName(t.to))}</strong></td>
+                <td class="small muted">${esc(t.reason)}</td>
+                <td><span class="tag ${st.cls}">${st.txt}</span></td>
+                <td class="right">${actionBtn}</td>
+              </tr>`
+            }).join('') : '<tr><td colspan="6" class="empty">No hay traslados registrados.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+
+      ${isAdmin && (view.deliveries || []).length ? `
+        <div class="panel stack">
+          <h2>Entregas de inventario inicial (enviadas con +)</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Sede</th><th>Hora</th><th>Productos</th><th>Estado en barra</th></tr></thead>
+              <tbody>
+                ${view.deliveries.map(d => {
+                  const st = d.status === 'verified' ? { txt: 'Verificada ✓', cls: 'ok' }
+                    : d.status === 'discrepancy' ? { txt: 'Con diferencia ✕', cls: 'bad' }
+                    : { txt: 'Pendiente en barra', cls: 'warn' }
+                  const summary = d.items.map(it => {
+                    const p = view.products.find(x => x.id === it.product)?.name || it.product
+                    return it.check === 'diff' ? `${p}: ${it.qtySent}→${it.qtyReceived} (${it.note})` : `${p} ×${it.qtySent}`
+                  }).join(' · ')
+                  return `<tr>
+                    <td><strong>${esc(locName(d.location))}</strong></td>
+                    <td class="small muted">${timeShort(d.sentAt)}</td>
+                    <td class="small">${esc(summary)}</td>
+                    <td><span class="tag ${st.cls}">${st.txt}</span></td>
+                  </tr>`
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : ''}
+    </div>`
+}
+
+export function bindTransfersEvents(ctx) {
+  const { view, rerender } = ctx
+  const newBtn = document.getElementById('btn-new-transfer')
+  if (newBtn) {
+    newBtn.onclick = () => openTransferActionChooser(view, rerender)
+  }
+
+  document.querySelectorAll('[data-tr-fulfill]').forEach(btn => {
+    btn.onclick = () => fulfillTransferRequest(view, btn.dataset.trFulfill, rerender)
+  })
+
+  document.querySelectorAll('[data-tr-receive]').forEach(btn => {
+    btn.onclick = () => {
+      const id = btn.dataset.trReceive
+      mutate((raw, { uid, nowIso }) => {
+        const tr = raw.transfers.find(x => x.id === id)
+        if (!tr || tr.status !== 'transit') return
+        tr.status = 'received'
+        tr.receivedBy = view.me.id
+        tr.receivedAt = nowIso()
+        const openShift = raw.shifts.find(sh => sh.location === tr.to && sh.status === 'open')
+        if (openShift) {
+          raw.moves.unshift({
+            id: uid('mv'),
+            location: tr.to,
+            product: tr.product,
+            shift: openShift.id,
+            kind: 'transferIn',
+            qty: tr.qty,
+            at: nowIso(),
+            user: view.me.id,
+            reason: `Traslado recibido de ${tr.from} (${tr.id})`
+          })
+        }
+      })
+      toast('Recepción confirmada y sumada al inventario')
+      rerender()
+    }
+  })
+}
+
+/* =====================================================================
+   4. CAJA, CUADRE Y REMESAS (con cápsulas clickeables de detalle)
+   ===================================================================== */
+function openCashDetailCapsule(view, shift, kind) {
+  const site = view.sites.find(s => s.id === shift.location)
+  const siteLabel = site?.name || shift.location
+  const c = shift.cash || {}
+
+  if (kind === 'payroll') {
+    const list = c.payroll || []
+    modal(`Detalle de Nómina · ${siteLabel}`, `
+      <div class="stack">
+        <div class="small muted">Sede: <strong>${esc(siteLabel)}</strong> · Jornada: <strong>${dateShort(shift.date)}</strong></div>
+        ${list.length ? list.map(item => `
+          <div class="detail-capsule">
+            <div class="between">
+              <strong>${esc(item.beneficiary)}</strong>
+              <strong class="money warn">${money(item.amount)}</strong>
+            </div>
+            <div class="small muted">Cargo / función: <strong>${esc(item.role || 'Personal turno')}</strong></div>
+            <div class="small muted">Pagado desde: <strong>${esc(siteLabel)}</strong> (${esc(item.method || 'Caja barra')}) · Por: <strong>${esc(item.paidBy || 'Jefe de barra')}</strong></div>
+            <div class="small muted">Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
+          </div>`).join('') : '<div class="empty">No hubo pagos de nómina en esta jornada.</div>'}
+      </div>`)
+  } else if (kind === 'discounts') {
+    const list = c.discounts || []
+    modal(`Detalle de Descuentos · ${siteLabel}`, `
+      <div class="stack">
+        ${list.length ? list.map(item => `
+          <div class="detail-capsule">
+            <div class="between">
+              <strong>${esc(item.reason)}</strong>
+              <strong class="money warn">${money(item.amount)}</strong>
+            </div>
+            <div class="small muted">Autorizado por: <strong>${esc(item.authorizedBy || '—')}</strong></div>
+            <div class="small muted">Sede: <strong>${esc(siteLabel)}</strong> · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
+          </div>`).join('') : '<div class="empty">No hubo descuentos registrados en esta jornada.</div>'}
+      </div>`)
+  } else if (kind === 'receivables') {
+    const list = c.receivables || []
+    modal(`Detalle de Cartera (Cuentas por cobrar) · ${siteLabel}`, `
+      <div class="stack">
+        ${list.length ? list.map(item => `
+          <div class="detail-capsule">
+            <div class="between">
+              <strong>${esc(item.debtor)}</strong>
+              <strong class="money bad">${money(item.amount)}</strong>
+            </div>
+            <div class="small muted">${esc(item.note || 'Saldo pendiente')}</div>
+            <div class="small muted">Autorizó: <strong>${esc(item.authorizedBy || '—')}</strong> · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
+          </div>`).join('') : '<div class="empty">No hay cuentas por cobrar en esta jornada.</div>'}
+      </div>`)
+  } else if (kind === 'transfers') {
+    const list = c.transfers || []
+    modal(`Transferencias de barra · Barra ${siteLabel}`, `
+      <div class="stack">
+        <div class="small muted">Origen: <strong>Barra ${esc(siteLabel)}</strong> · Jornada: <strong>${dateShort(shift.date)}</strong></div>
+        ${list.length ? list.map(item => `
+          <div class="detail-capsule">
+            <div class="between">
+              <span><strong>Barra ${esc(siteLabel)}</strong> · <code>${esc(item.reference)}</code></span>
+              <strong class="money ok">${money(item.amount)}</strong>
+            </div>
+            <div class="small muted">Hora: <strong>${esc(item.time || '—')}</strong> · Destino: <strong>Cuenta Dayana Torres</strong></div>
+          </div>`).join('') : '<div class="empty">Sin transferencias registradas en esta barra.</div>'}
+        ${shift.cash?.remittance?.proofImage ? `
+          <div class="stack" style="gap:6px">
+            <div class="eyebrow">Comprobante de remesa adjunto</div>
+            <img class="proof-img" src="${esc(shift.cash.remittance.proofImage)}" alt="Comprobante de transferencia">
+          </div>` : ''}
+      </div>`)
+  }
+}
+
+export function renderCashView(ctx) {
+  const { view, uiState } = ctx
+  const barLocs = view.locations.filter(l => l.kind === 'bar')
+  if (!uiState.location || !barLocs.some(l => l.id === uiState.location)) {
+    uiState.location = barLocs[0]?.id
+  }
+  const locShifts = view.shifts.filter(sh => sh.location === uiState.location)
+  if (!uiState.shiftId || !locShifts.some(sh => sh.id === uiState.shiftId)) {
+    uiState.shiftId = (locShifts.find(sh => sh.status === 'closed') || locShifts[0])?.id
+  }
+  const shift = locShifts.find(sh => sh.id === uiState.shiftId)
+  const s = shift?.summary
+  // Solo el jefe de barra registra arqueo, transferencias y declara remesa; Admin solo consulta
+  const canEditCash = view.role === 'bar' && shift?.status === 'open'
+  const canConfirmBank = view.role === 'owner'
+  const rem = REMIT_LABEL(s?.remittance)
+
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Caja, cuadre y remesa a Dayana</h1>
+          <p class="muted small">Pulsa cualquier renglón con <strong>Ver detalle</strong> para abrir la cápsula con quién, cuándo y desde qué barra.</p>
+        </div>
+        <div class="row">
+          ${barLocs.length > 1 ? `
+            <select id="cash-loc" aria-label="Sede">
+              ${barLocs.map(l => `<option value="${esc(l.id)}" ${l.id === uiState.location ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
+            </select>` : ''}
+          <select id="cash-shift" aria-label="Jornada">
+            ${locShifts.map(sh => `<option value="${esc(sh.id)}" ${sh.id === shift?.id ? 'selected' : ''}>${dateShort(sh.date)} · ${sh.status === 'open' ? 'En curso' : 'Cerrada'}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      ${shift ? `
+        <div class="grid4">
+          <div class="metric"><span>Venta neta</span><strong class="money">${money(s.netSales)}</strong><small>Bruta ${money(s.gross)} − Desc. ${money(s.discounts)}</small></div>
+          <div class="metric"><span>Total soportado</span><strong class="money info">${money(s.collected)}</strong><small>Datáfono + Transf. barra + Efectivo</small></div>
+          <div class="metric"><span>Diferencia</span><strong class="money ${Math.abs(s.diff) < 1000 ? 'ok' : 'bad'}">${s.diff >= 0 ? '+' : ''}${money(s.diff)}</strong><small>${Math.abs(s.diff) < 1000 ? 'Cuadrado' : 'Requiere revisión'}</small></div>
+          <div class="metric highlight"><span>Remesa a Dayana</span><strong class="money warn">${money(s.transferBalanceDue)}</strong><small><span class="tag ${rem.cls}">${rem.txt}</span></small></div>
+        </div>
+
+        <div class="grid2">
+          <div class="panel stack">
+            <div class="between">
+              <h2>Desglose de recaudos</h2>
+              ${canEditCash ? `<button type="button" class="btn sm" id="btn-edit-cash">${icon('plus', 14)} Actualizar valores</button>` : ''}
+            </div>
+            <div class="table-wrap">
+              <table>
+                <tbody>
+                  <tr><td>Datáfono (equipo empresarial)</td><td class="right money"><strong>${money(s.voucher)}</strong></td></tr>
+                  <tr class="clickable-row" data-cash-detail="transfers">
+                    <td>Transferencias de barras (${(shift.cash.transfers || []).length})<span class="capsule-pill">Ver detalle</span></td>
+                    <td class="right money"><strong>${money(s.transfersTotal)}</strong></td>
+                  </tr>
+                  <tr><td>Efectivo contado (sin base)</td><td class="right money"><strong>${money(s.cashCounted)}</strong></td></tr>
+                  <tr class="clickable-row" data-cash-detail="discounts">
+                    <td>Descuentos autorizados<span class="capsule-pill">Ver detalle</span></td>
+                    <td class="right money warn"><strong>${money(s.discounts)}</strong></td>
+                  </tr>
+                  <tr class="clickable-row" data-cash-detail="payroll">
+                    <td>Nómina pagada en turno<span class="capsule-pill">Ver detalle</span></td>
+                    <td class="right money"><strong>${money(s.payroll)}</strong></td>
+                  </tr>
+                  <tr class="clickable-row" data-cash-detail="receivables">
+                    <td>Cuentas por cobrar (cartera)<span class="capsule-pill">Ver detalle</span></td>
+                    <td class="right money"><strong>${money(s.receivables)}</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            ${shift.cash.note ? `<div class="notice warn"><strong>Observación:</strong> ${esc(shift.cash.note)}</div>` : ''}
+          </div>
+
+          <div class="panel stack">
+            <h2>Remesa a cuenta de Dayana</h2>
+            ${s.remittance.confirmed
+              ? `<div class="notice ok"><strong>Recepción confirmada en banco</strong> por ${esc(view.users.find(u => u.id === s.remittance.confirmedBy)?.name || 'Dayana')} · Monto: <strong>${money(s.remittance.amount)}</strong> · Ref: <code>${esc(s.remittance.reference)}</code></div>`
+              : s.remittance.declared
+                ? `<div class="notice warn"><strong>Por confirmar en banco:</strong> el jefe declaró envío de ${money(s.remittance.amount)} (Ref: <code>${esc(s.remittance.reference)}</code>). Falta verificación de Dayana.</div>`
+                : `<div class="notice"><strong>Recordatorio de cierre:</strong> ¿Ya transferiste el saldo de <strong>${money(s.transferBalanceDue)}</strong> a Dayana? Debes adjuntar la imagen del comprobante.</div>`}
+
+            <div class="row">
+              ${s.remittance.proofImage ? `<button type="button" class="btn sm" id="btn-view-proof">Ver comprobante</button>` : ''}
+              ${view.role === 'bar' && !s.remittance.declared
+                ? `<button type="button" class="btn primary" id="btn-declare-remit">${icon('send', 16)} Enviar transferencia a Dayana (con foto)</button>` : ''}
+              ${canConfirmBank && s.remittance.declared && !s.remittance.confirmed
+                ? `<button type="button" class="btn ok-btn" id="btn-confirm-bank">${icon('check', 16)} Confirmar recepción en banco</button>` : ''}
+              ${canEditCash
+                ? `<button type="button" class="btn danger" id="btn-close-shift">Cerrar barra</button>` : ''}
+            </div>
+
+            <div class="stack" style="gap:8px">
+              <div class="eyebrow">Transferencias registradas en esta barra</div>
+              ${(shift.cash.transfers || []).length ? (shift.cash.transfers || []).map(t => `
+                <div class="between small" style="padding:8px 10px;border:1px solid var(--line);border-radius:10px">
+                  <span><strong>${esc(t.reference)}</strong> · <span class="muted">${esc(t.time)}</span></span>
+                  <strong class="money">${money(t.amount)}</strong>
+                </div>`).join('') : '<div class="small muted">Sin transferencias registradas aún.</div>'}
+            </div>
+          </div>
+        </div>
+      ` : '<div class="empty">No hay jornadas para mostrar.</div>'}
+    </div>`
+}
+
+export function bindCashEvents(ctx) {
+  const { view, uiState, rerender } = ctx
+  const locEl = document.getElementById('cash-loc')
+  const shEl = document.getElementById('cash-shift')
+  if (locEl) locEl.onchange = e => { uiState.location = e.target.value; uiState.shiftId = null; rerender() }
+  if (shEl) shEl.onchange = e => { uiState.shiftId = e.target.value; rerender() }
+
+  const shift = view.shifts.find(sh => sh.id === uiState.shiftId)
+  if (!shift) return
+
+  // Cápsulas clickeables de detalle
+  document.querySelectorAll('[data-cash-detail]').forEach(row => {
+    row.onclick = () => openCashDetailCapsule(view, shift, row.dataset.cashDetail)
+  })
+
+  const editBtn = document.getElementById('btn-edit-cash')
+  if (editBtn) {
+    editBtn.onclick = () => {
+      formModal('Actualizar arqueo de caja', `
+        <label class="field">Datáfono (COP)<input name="voucher" type="number" min="0" value="${shift.cash.voucher || 0}" required></label>
+        <label class="field">Efectivo contado (COP)<input name="cashCounted" type="number" min="0" value="${shift.cash.cashCounted || 0}" required></label>
+        <label class="field full">Observación de cuadre<textarea name="note" rows="2">${esc(shift.cash.note || '')}</textarea></label>
+      `, data => {
+        mutate(raw => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          sh.cash.voucher = parseInt(data.voucher, 10) || 0
+          sh.cash.cashCounted = parseInt(data.cashCounted, 10) || 0
+          sh.cash.note = (data.note || '').trim()
+        })
+        toast('Arqueo actualizado')
+        rerender()
+      })
+    }
+  }
+
+  const addTrBtn = document.getElementById('btn-add-transfer')
+  if (addTrBtn) {
+    addTrBtn.onclick = () => {
+      formModal('Registrar transferencia de cliente', `
+        <label class="field">Monto (COP)<input name="amount" type="number" min="1000" required></label>
+        <label class="field">Hora<input name="time" value="01:15" required></label>
+        <label class="field full">Referencia / comprobante<input name="reference" placeholder="Ej: NEQUI-8841" required></label>
+      `, data => {
+        mutate((raw, { uid }) => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          sh.cash.transfers.push({
+            id: uid('tr'),
+            amount: parseInt(data.amount, 10) || 0,
+            time: data.time.trim(),
+            reference: data.reference.trim()
+          })
+        })
+        toast('Transferencia agregada')
+        rerender()
+      }, 'Agregar')
+    }
+  }
+
+  const proofBtn = document.getElementById('btn-view-proof')
+  if (proofBtn) {
+    proofBtn.onclick = () => {
+      const site = view.sites.find(s => s.id === shift.location)
+      const r = shift.cash.remittance
+      openProofModal('Comprobante de transferencia a Dayana', r.proofImage, r.amount, r.reference, site?.name || shift.location)
+    }
+  }
+
+  const declBtn = document.getElementById('btn-declare-remit')
+  if (declBtn) {
+    declBtn.onclick = () => {
+      const dlg = modal('Declarar remesa enviada a Dayana', `
+        <form id="remit-form" class="stack">
+          <div class="notice">Adjunta la captura/imagen del comprobante de transferencia que coincida con el monto declarado. Dayana revisará esta imagen antes de confirmar.</div>
+          <div class="grid2">
+            <label class="field">Monto enviado (COP)<input name="amount" type="text" inputmode="numeric" value="${shift.summary.transferBalanceDue}" required></label>
+            <label class="field">Referencia bancaria<input name="reference" placeholder="Ej: REM-NEQUI-001" required></label>
+            <label class="field full">Comprobante de transferencia (toma foto con cámara o elige de galería)
+              <input name="proof" type="file" accept="image/*" capture="environment" required>
+            </label>
+          </div>
+          <div class="form-actions row">
+            <button type="button" class="btn ghost" data-cancel-remit>Cancelar</button>
+            <button type="submit" class="btn primary">Declarar envío y subir comprobante</button>
+          </div>
+        </form>`)
+      dlg.querySelector('[data-cancel-remit]').onclick = () => dlg.close()
+      dlg.querySelector('#remit-form').onsubmit = async e => {
+        e.preventDefault()
+        const form = e.currentTarget
+        const parsed = parseStrictQty(form.amount.value)
+        if (!parsed.ok || parsed.value <= 0) return toast('Ingresa un monto válido mayor a 0 (sin negativos ni letras).', true)
+        const file = form.proof.files?.[0]
+        if (!file) return toast('Debes adjuntar la imagen del comprobante de transferencia.', true)
+        try {
+          const dataUrl = await readFileAsDataURL(file)
+          mutate((raw, { nowIso }) => {
+            const sh = raw.shifts.find(x => x.id === shift.id)
+            sh.cash.remittance = {
+              ...sh.cash.remittance,
+              declared: true,
+              amount: parsed.value,
+              reference: form.reference.value.trim(),
+              proofImage: dataUrl,
+              declaredAt: nowIso(),
+              declaredBy: view.me.id
+            }
+          })
+          dlg.close()
+          toast('Remesa y comprobante enviados. Pendiente revisión de Dayana.')
+          rerender()
+        } catch (err) {
+          toast(err.message, true)
+        }
+      }
+    }
+  }
+
+  const confBtn = document.getElementById('btn-confirm-bank')
+  if (confBtn) {
+    confBtn.onclick = () => {
+      mutate((raw, { nowIso }) => {
+        const sh = raw.shifts.find(x => x.id === shift.id)
+        sh.cash.remittance.confirmed = true
+        sh.cash.remittance.confirmedAt = nowIso()
+        sh.cash.remittance.confirmedBy = view.me.id
+      })
+      toast('Recepción bancaria confirmada')
+      rerender()
+    }
+  }
+
+  const closeBtn = document.getElementById('btn-close-shift')
+  if (closeBtn) {
+    closeBtn.onclick = () => openCloseBarSummaryModal(view, shift, rerender)
+  }
+}
+
+/* =====================================================================
+   5. RESUMEN EJECUTIVO DE PROPIETARIA (Dayana)
+   ===================================================================== */
+export function renderOwnerHomeView(ctx) {
+  const { view } = ctx
+  const closed = view.shifts.filter(sh => sh.status === 'closed')
+  const totalSales = closed.reduce((a, sh) => a + sh.summary.netSales, 0)
+  const totalProfit = closed.reduce((a, sh) => a + (sh.summary.grossProfit || 0), 0)
+  const pendingRemits = view.shifts.filter(sh => sh.summary.remittance.declared && !sh.summary.remittance.confirmed)
+  const pendingTotal = pendingRemits.reduce((a, sh) => a + sh.summary.remittance.amount, 0)
+
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Resumen Ejecutivo · Grupo Vueltabajero</h1>
+          <p class="muted small">Control semanal y en vivo de inventario inicial, ventas, utilidades y remesas a tu cuenta.</p>
+        </div>
+        <button type="button" class="btn" id="btn-owner-csv">${icon('download', 15)} Exportar CSV</button>
+      </div>
+
+      <div class="grid4">
+        <div class="metric highlight"><span>Venta neta (cierres)</span><strong class="money">${money(totalSales)}</strong><small>${closed.length} cierres consolidados</small></div>
+        <div class="metric"><span>Utilidad bruta est.</span><strong class="money ok">${money(totalProfit)}</strong><small>Margen promedio ${totalSales ? Math.round(totalProfit / totalSales * 100) : 0}%</small></div>
+        <div class="metric"><span>Remesas por confirmar</span><strong class="money warn">${money(pendingTotal)}</strong><small>${pendingRemits.length} transferencias esperando tu ✓</small></div>
+        <div class="metric"><span>Sedes operando</span><strong class="ok">${view.shifts.filter(sh => sh.status === 'open').length} / 4</strong><small>Jornadas abiertas en vivo</small></div>
+      </div>
+
+      <div class="panel stack">
+        <div class="between">
+          <h2>Remesas pendientes de confirmar en tu banco</h2>
+          <span class="tag ${pendingRemits.length ? 'warn' : 'ok'}">${pendingRemits.length ? `${pendingRemits.length} por confirmar` : 'Todo confirmado'}</span>
+        </div>
+        ${pendingRemits.length ? `
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Sede</th><th>Fecha</th><th>Jefe de barra</th><th>Referencia</th><th class="right">Monto</th><th class="right">Acción</th></tr></thead>
+              <tbody>
+                ${pendingRemits.map(sh => {
+                  const site = view.sites.find(s => s.id === sh.location)
+                  const u = view.users.find(x => x.id === sh.user)
+                  return `<tr>
+                    <td><strong style="color:${site?.color}">${esc(site?.name || sh.location)}</strong></td>
+                    <td>${dateShort(sh.date)}</td>
+                    <td>${esc(u?.name || '—')}</td>
+                    <td><code>${esc(sh.summary.remittance.reference)}</code></td>
+                    <td class="right money"><strong>${money(sh.summary.remittance.amount)}</strong></td>
+                    <td class="right">
+                      <div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:nowrap">
+                        ${sh.summary.remittance.proofImage ? `<button type="button" class="btn sm" data-owner-proof="${esc(sh.id)}">Ver foto</button>` : ''}
+                        <button type="button" class="btn sm ok-btn" data-quick-confirm="${esc(sh.id)}">${icon('check', 14)} Confirmar</button>
+                      </div>
+                    </td>
+                  </tr>`
+                }).join('')}
+              </tbody>
+            </table>
+          </div>` : '<div class="notice ok">Todas las remesas declaradas ya fueron confirmadas en banco.</div>'}
+      </div>
+
+      ${renderBoardView(ctx)}
+    </div>`
+}
+
+export function bindOwnerHomeEvents(ctx) {
+  const { view, rerender } = ctx
+  bindBoardEvents(ctx)
+  const csvBtn = document.getElementById('btn-owner-csv')
+  if (csvBtn) csvBtn.onclick = () => exportShiftsCSV(view)
+  document.querySelectorAll('[data-owner-proof]').forEach(btn => {
+    btn.onclick = () => {
+      const sh = view.shifts.find(x => x.id === btn.dataset.ownerProof)
+      if (!sh) return
+      const site = view.sites.find(s => s.id === sh.location)
+      const r = sh.summary.remittance
+      openProofModal(`Comprobante · Barra ${site?.name || sh.location}`, r.proofImage, r.amount, r.reference, site?.name || sh.location)
+    }
+  })
+  document.querySelectorAll('[data-quick-confirm]').forEach(btn => {
+    btn.onclick = () => {
+      const shId = btn.dataset.quickConfirm
+      mutate((raw, { nowIso }) => {
+        const sh = raw.shifts.find(x => x.id === shId)
+        if (sh) {
+          sh.cash.remittance.confirmed = true
+          sh.cash.remittance.confirmedAt = nowIso()
+          sh.cash.remittance.confirmedBy = view.me.id
+        }
+      })
+      toast('Remesa confirmada en banco')
+      rerender()
+    }
+  })
+}
+
+/* =====================================================================
+   6. UTILIDAD, COSTOS Y VALORIZACIÓN (Contador — David)
+   ===================================================================== */
+export function renderAccountingView(ctx) {
+  const { view } = ctx
+  const closed = view.shifts.filter(sh => sh.status === 'closed')
+  const netTotal = closed.reduce((a, sh) => a + sh.summary.netSales, 0)
+  const costTotal = closed.reduce((a, sh) => a + (sh.summary.costSold || 0), 0)
+  const profitTotal = netTotal - costTotal
+  const diffTotal = closed.reduce((a, sh) => a + sh.summary.diff, 0)
+
+  let inventoryValue = 0
+  for (const loc of view.locations) {
+    for (const p of view.products) {
+      const qty = view.stock[loc.id]?.[p.id]?.qty || 0
+      inventoryValue += qty * (p.cost || 0)
+    }
+  }
+
+  const venueFinCards = view.sites.map(site => {
+    const sh = closed.find(x => x.location === site.id) || view.shifts.find(x => x.location === site.id)
+    const sm = sh?.summary
+    const recomprasTotal = (sm?.recomprasCash || 0) + (sm?.recomprasAcc || 0)
+    return `
+      <article class="venue" style="--brand:${site.color};--back:${site.gradient}">
+        <div class="venue-head">
+          <span>${esc(site.concept)}</span>
+          <h2>${esc(site.name)}</h2>
+          <img class="venue-logo" src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
+        </div>
+        <div class="tile-list">
+          <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|transfers">
+            <div><small>Transferencias barra</small><strong class="money info">${money(sm?.transfersTotal)}</strong></div>
+            <span class="small muted">→</span>
+          </button>
+          <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|payroll">
+            <div><small>Nómina en turno</small><strong class="money warn">${money(sm?.payroll)}</strong></div>
+            <span class="small muted">→</span>
+          </button>
+          <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|discounts">
+            <div><small>Descuentos</small><strong class="money">${money(sm?.discounts)}</strong></div>
+            <span class="small muted">→</span>
+          </button>
+          <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|receivables">
+            <div><small>Cartera / Recompras</small><strong class="money">${money((sm?.receivables || 0) + recomprasTotal)}</strong></div>
+            <span class="small muted">→</span>
+          </button>
+        </div>
+        <div class="duty">
+          <span class="responsible">
+            <small>Utilidad bruta</small>
+            <strong class="ok money">${money(sm?.grossProfit)}</strong>
+          </span>
+          <span class="tag info">${sm?.marginPct ?? 0}%</span>
+        </div>
+      </article>`
+  }).join('')
+
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Contabilidad · Resumen por Discoteca</h1>
+          <p class="muted small">Pulsa cualquier renglón (Transferencias, Nómina, Descuentos, Cartera) dentro de una sede para ver el detalle completo.</p>
+        </div>
+      </div>
+
+      <div class="venues" style="--columns:4">${venueFinCards}</div>
+
+      <div class="grid4">
+        <div class="metric"><span>Ventas netas</span><strong class="money">${money(netTotal)}</strong><small>Base imponible estimada</small></div>
+        <div class="metric"><span>Costo mercancía vendida</span><strong class="money warn">${money(costTotal)}</strong><small>Costo habitual ponderado</small></div>
+        <div class="metric highlight"><span>Utilidad bruta</span><strong class="money ok">${money(profitTotal)}</strong><small>Margen ${netTotal ? Math.round(profitTotal / netTotal * 100) : 0}%</small></div>
+        <div class="metric"><span>Inventario valorizado</span><strong class="money info">${money(inventoryValue)}</strong><small>Depósito + 4 bodegas + 4 barras</small></div>
+      </div>
+
+      <div class="panel stack">
+        <h2>Rentabilidad por sede (últimos cierres)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Sede</th><th>Fecha</th><th class="right">Venta Neta</th><th class="right">Costo</th><th class="right">Utilidad Bruta</th><th class="right">Margen</th><th class="right">Diferencia Caja</th></tr></thead>
+            <tbody>
+              ${closed.map(sh => {
+                const site = view.sites.find(s => s.id === sh.location)
+                const sm = sh.summary
+                return `<tr>
+                  <td><strong style="color:${site?.color}">${esc(site?.name || sh.location)}</strong></td>
+                  <td>${dateShort(sh.date)}</td>
+                  <td class="right money">${money(sm.netSales)}</td>
+                  <td class="right money muted">${money(sm.costSold)}</td>
+                  <td class="right money ok"><strong>${money(sm.grossProfit)}</strong></td>
+                  <td class="right"><span class="tag info">${sm.marginPct ?? 0}%</span></td>
+                  <td class="right money ${Math.abs(sm.diff) < 1000 ? 'ok' : 'bad'}">${sm.diff >= 0 ? '+' : ''}${money(sm.diff)}</td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+        ${Math.abs(diffTotal) > 0 ? `<div class="notice warn">Diferencia acumulada en cierres: <strong>${money(diffTotal)}</strong>. Revisar soportes antes de contabilizar ajuste.</div>` : ''}
+      </div>
+    </div>`
+}
+
+export function renderCatalogView(ctx) {
+  const { view, uiState } = ctx
+  const catFilter = uiState.catalogCat || 'Todas'
+  const list = view.products.filter(p => catFilter === 'Todas' || p.category === catFilter)
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Catálogo con costos y margen unitario</h1>
+          <p class="muted small">${list.length} productos mostrados (de ${view.products.length} activos).</p>
+        </div>
+        <div class="bar-pills">
+          ${['Todas', ...view.categories].map(c => `<button type="button" class="bar-pill ${catFilter === c ? 'active' : ''}" data-cat-filter="${esc(c)}">${esc(c)}</button>`).join('')}
+        </div>
+      </div>
+
+      <div class="panel stack">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Código</th><th>Producto</th><th>Categoría</th><th class="right">Precio Venta</th><th class="right">Costo Unit.</th><th class="right">Margen Unit.</th><th class="right">Margen %</th></tr></thead>
+            <tbody>
+              ${list.map(p => {
+                const margin = p.price - (p.cost || 0)
+                const pct = p.price ? Math.round((margin / p.price) * 100) : 0
+                return `<tr>
+                  <td><code>${esc(p.code)}</code></td>
+                  <td>
+                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                      ${productVisual(p, view.categories.indexOf(p.category))}
+                      <div><strong>${esc(p.name)}</strong> <span class="small muted">${esc(p.size)}</span></div>
+                    </div>
+                  </td>
+                  <td>${esc(p.category)}</td>
+                  <td class="right money">${money(p.price)}</td>
+                  <td class="right money muted">${money(p.cost)}</td>
+                  <td class="right money ok">${money(margin)}</td>
+                  <td class="right"><span class="tag ok">${pct}%</span></td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>`
+}
+
+export function bindCatalogEvents(ctx) {
+  const { uiState, rerender } = ctx
+  document.querySelectorAll('[data-cat-filter]').forEach(btn => {
+    btn.onclick = () => { uiState.catalogCat = btn.dataset.catFilter; rerender() }
+  })
+}
+
+export function bindAccountingEvents(ctx) {
+  const { view } = ctx
+  const btn = document.getElementById('btn-acc-csv')
+  if (btn) btn.onclick = () => exportShiftsCSV(view)
+  document.querySelectorAll('[data-acc-capsule]').forEach(el => {
+    el.onclick = () => {
+      const [shId, kind] = el.dataset.accCapsule.split('|')
+      const sh = view.shifts.find(x => x.id === shId)
+      if (sh) openCashDetailCapsule(view, sh, kind)
+    }
+  })
+}
+
+/* =====================================================================
+   7. INFORMES CONSOLIDADOS (Admin, Propietaria, Contador)
+   ===================================================================== */
+export function renderReportsView(ctx) {
+  const { view } = ctx
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Informes y trazabilidad</h1>
+          <p class="muted small">Historial consolidado de jornadas, remesas a Dayana y movimientos recientes.</p>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" id="btn-rep-print">Imprimir</button>
+          <button type="button" class="btn primary" id="btn-rep-csv">${icon('download', 15)} Exportar CSV</button>
+        </div>
+      </div>
+
+      <div class="panel stack">
+        <h2>Todas las jornadas</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Fecha</th><th>Sede</th><th>Responsable</th><th>Estado</th><th class="right">Venta Neta</th><th class="right">Datáfono</th><th class="right">Transf.</th><th class="right">Diferencia</th><th>Remesa a Dayana</th><th class="right">Informe completo</th></tr></thead>
+            <tbody>
+              ${view.shifts.map(sh => {
+                const site = view.sites.find(s => s.id === sh.location)
+                const u = view.users.find(x => x.id === sh.user)
+                const sm = sh.summary
+                const rem = REMIT_LABEL(sm.remittance)
+                return `<tr>
+                  <td>${dateShort(sh.date)}</td>
+                  <td><strong style="color:${site?.color}">${esc(site?.name || sh.location)}</strong></td>
+                  <td>${esc(u?.name || '—')}</td>
+                  <td><span class="tag ${sh.status === 'open' ? 'ok' : ''}">${sh.status === 'open' ? 'En curso' : 'Cerrada'}</span></td>
+                  <td class="right money"><strong>${money(sm.netSales)}</strong></td>
+                  <td class="right money">${money(sm.voucher)}</td>
+                  <td class="right money">${money(sm.transfersTotal)}</td>
+                  <td class="right money ${Math.abs(sm.diff) < 1000 ? 'ok' : 'bad'}">${money(sm.diff)}</td>
+                  <td><span class="tag ${rem.cls}">${rem.txt}</span></td>
+                  <td class="right"><button type="button" class="btn sm" data-full-report="${esc(sh.id)}">Ver cierre completo</button></td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel stack">
+        <h2>Últimos movimientos de inventario</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Hora</th><th>Sede</th><th>Producto</th><th>Tipo</th><th class="right">Cant.</th><th>Usuario</th><th>Motivo</th></tr></thead>
+            <tbody>
+              ${view.moves.slice(0, 15).map(m => {
+                const p = view.products.find(x => x.id === m.product)
+                const u = view.users.find(x => x.id === m.user)
+                const loc = view.locations.find(x => x.id === m.location)
+                return `<tr>
+                  <td class="small muted">${timeShort(m.at)}</td>
+                  <td>${esc(loc?.name || m.location)}</td>
+                  <td><strong>${esc(p?.name || m.product)}</strong></td>
+                  <td><span class="tag">${esc(m.kind)}</span></td>
+                  <td class="right"><strong>${fmt(m.qty)}</strong></td>
+                  <td>${esc(u?.name || '—')}</td>
+                  <td class="small muted">${esc(m.reason)}</td>
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>`
+}
+
+export function bindReportsEvents(ctx) {
+  const { view } = ctx
+  const csv = document.getElementById('btn-rep-csv')
+  const pr = document.getElementById('btn-rep-print')
+  if (csv) csv.onclick = () => exportShiftsCSV(view)
+  if (pr) pr.onclick = () => window.print()
+  document.querySelectorAll('[data-full-report]').forEach(btn => {
+    btn.onclick = () => {
+      const sh = view.shifts.find(x => x.id === btn.dataset.fullReport)
+      if (!sh) return
+      const site = view.sites.find(s => s.id === sh.location)
+      const sm = sh.summary
+      modal(`Informe completo de cierre · ${site?.name || sh.location} (${dateShort(sh.date)})`, `
+        <div class="table-wrap" style="max-height:65vh;overflow:auto">
+          <table>
+            <thead>
+              <tr><th>Producto</th><th class="right">Inicial</th><th class="right">Entradas</th><th class="right">Bajas</th><th class="right">Disp.</th><th class="right">Final</th><th class="right">Venta</th><th class="right">Precio</th><th class="right">Total</th>${view.includeCost ? '<th class="right">Costo</th>' : ''}</tr>
+            </thead>
+            <tbody>
+              ${sm.sheet.map(r => `<tr>
+                <td><strong>${esc(r.name)}</strong></td>
+                <td class="right">${fmt(r.initial)}</td>
+                <td class="right">${fmt(r.in + r.buy + r.transferIn)}</td>
+                <td class="right">${fmt(r.transferOut + r.damage + r.gift)}</td>
+                <td class="right">${fmt(r.total)}</td>
+                <td class="right"><strong>${fmt(r.final)}</strong></td>
+                <td class="right">${fmt(r.sold)}</td>
+                <td class="right money muted">${money(r.price)}</td>
+                <td class="right money"><strong>${money(r.amount)}</strong></td>
+                ${view.includeCost ? `<td class="right money muted">${money(r.costTotal)}</td>` : ''}
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`, true)
+    }
+  })
+}
+
+/* =====================================================================
+   8. CONFIGURACIÓN (Solo Administrador — José)
+   ===================================================================== */
+export function renderSettingsView(ctx) {
+  const { view } = ctx
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Configuración de precios y costos</h1>
+          <p class="muted small">Edita precios de venta y costos internos. Los umbrales de alerta crítico/aviso se administran por sede desde la base de datos.</p>
+        </div>
+        <button type="button" class="btn primary" id="btn-add-prod">${icon('plus', 16)} Nuevo producto</button>
+      </div>
+
+      <div class="panel stack">
+        <h2>Catálogo (${view.products.length} referencias)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Código</th><th>Producto</th><th>Categoría</th><th class="right">Precio venta</th><th class="right">Costo interno</th><th class="right">Editar</th></tr></thead>
+            <tbody>
+              ${view.products.map(p => `<tr>
+                <td><code>${esc(p.code)}</code></td>
+                <td>
+                  <div class="row" style="gap:10px;flex-wrap:nowrap">
+                    ${productVisual(p, view.categories.indexOf(p.category))}
+                    <div><strong>${esc(p.name)}</strong> <span class="small muted">${esc(p.size)}</span></div>
+                  </div>
+                </td>
+                <td>${esc(p.category)}</td>
+                <td class="right money">${money(p.price)}</td>
+                <td class="right money muted">${money(p.cost)}</td>
+                <td class="right"><button type="button" class="btn sm" data-edit-prod="${esc(p.id)}">Editar</button></td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel stack">
+        <h2>Cuentas y perfiles activos (${view.users.length})</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Sede asignada</th><th>Estado</th></tr></thead>
+            <tbody>
+              ${view.users.map(u => `<tr>
+                <td><strong>${esc(u.name)}</strong></td>
+                <td><code>${esc(u.login)}</code></td>
+                <td><span class="tag info">${esc(u.role)}</span></td>
+                <td class="small muted">${u.locations.length ? u.locations.join(', ') : 'Todas las sedes'}</td>
+                <td><span class="tag ${u.active ? 'ok' : 'bad'}">${u.active ? 'Activo' : 'Inactivo'}</span></td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>`
+}
+
+export function bindSettingsEvents(ctx) {
+  const { view, rerender } = ctx
+  const addBtn = document.getElementById('btn-add-prod')
+  if (addBtn) {
+    addBtn.onclick = () => {
+      formModal('Agregar producto al catálogo', `
+        <label class="field full">Nombre<input name="name" required placeholder="Ej: Heineken"></label>
+        <label class="field">Presentación<input name="size" required placeholder="Botella 330 ml"></label>
+        <label class="field">Categoría
+          <select name="category">
+            ${view.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+          </select>
+        </label>
+        <label class="field">Precio venta (COP)<input name="price" type="text" inputmode="numeric" required></label>
+        <label class="field">Costo interno (COP)<input name="cost" type="text" inputmode="numeric" required></label>
+      `, data => {
+        const pPrice = parseStrictQty(data.price)
+        const pCost = parseStrictQty(data.cost)
+        if (!pPrice.ok || !pCost.ok) throw new Error('Precio y costo deben ser números enteros positivos (sin negativos ni letras).')
+        mutate((raw, { uid }) => {
+          const id = uid('vb')
+          const prod = {
+            id,
+            code: `VB-${String(raw.products.length + 1).padStart(3, '0')}`,
+            name: data.name.trim(),
+            size: data.size.trim(),
+            subcat: data.size.trim(),
+            category: data.category,
+            price: pPrice.value,
+            cost: pCost.value,
+            min: 4,
+            warn: 12,
+            box: 12,
+            image: null,
+            active: true
+          }
+          raw.products.push(prod)
+          for (const loc of raw.locations) raw.stock[loc.id][id] = { qty: 0, at: new Date().toISOString() }
+        })
+        toast('Producto agregado al catálogo')
+        rerender()
+      }, 'Crear producto')
+    }
+  }
+
+  document.querySelectorAll('[data-edit-prod]').forEach(btn => {
+    btn.onclick = () => {
+      const p = view.products.find(x => x.id === btn.dataset.editProd)
+      if (!p) return
+      formModal(`Editar · ${p.name}`, `
+        <label class="field">Precio venta (COP)<input name="price" type="text" inputmode="numeric" value="${p.price}" required></label>
+        <label class="field">Costo interno (COP)<input name="cost" type="text" inputmode="numeric" value="${p.cost || 0}" required></label>
+      `, data => {
+        const pPrice = parseStrictQty(data.price)
+        const pCost = parseStrictQty(data.cost)
+        if (!pPrice.ok || !pCost.ok) throw new Error('Precio y costo deben ser números enteros positivos (sin negativos ni letras).')
+        mutate(raw => {
+          const target = raw.products.find(x => x.id === p.id)
+          target.price = pPrice.value
+          target.cost = pCost.value
+        })
+        toast('Precio y costo actualizados')
+        rerender()
+      })
+    }
+  })
+}

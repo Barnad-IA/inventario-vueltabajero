@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="es-CO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090c14">
+  <title>Administrador · Inventario Grupo Vueltabajero</title>
+  <link rel="icon" href="../assets/logos/01_las_delicias_vueltabajero.png">
+  <link rel="stylesheet" href="../shared/base.css">
+</head>
+<body>
+  <div id="app"></div>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module">
+    import { getScopedView, ROLES } from '../shared/store.js'
+    import { renderTopbar } from '../shared/ui.js'
+    import {
+      renderBoardView, bindBoardEvents,
+      renderSheetView, bindSheetEvents,
+      renderTransfersView, bindTransfersEvents,
+      renderCashView, bindCashEvents,
+      renderReportsView, bindReportsEvents,
+      renderSettingsView, bindSettingsEvents
+    } from '../shared/views.js'
+
+    const uiState = { tab: location.hash.slice(1) || 'panel', period: 'open', filterCat: 'all-cat', location: null, shiftId: null }
+
+    function render() {
+      const view = getScopedView('admin')
+      const pendingTransfers = view.transfers.filter(t => t.status === 'transit').length
+      const tabs = [
+        { id: 'panel', label: 'Panel 4 Sedes', icon: 'layout-dashboard' },
+        { id: 'barra', label: 'Revisión de Cierres', icon: 'clipboard-list' },
+        { id: 'traslados', label: 'Traslados', icon: 'arrow-left-right', badge: pendingTransfers },
+        { id: 'caja', label: 'Caja', icon: 'wallet' },
+        { id: 'informes', label: 'Informes', icon: 'chart-no-axes-combined' },
+        { id: 'ajustes', label: 'Configuración', icon: 'settings' }
+      ]
+      if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'panel'
+
+      const ctx = { view, uiState, canOperate: true, rerender: render }
+      const content = {
+        panel: () => renderBoardView(ctx),
+        barra: () => renderSheetView(ctx),
+        traslados: () => renderTransfersView(ctx),
+        caja: () => renderCashView(ctx),
+        informes: () => renderReportsView(ctx),
+        ajustes: () => renderSettingsView(ctx)
+      }[uiState.tab]()
+
+      document.getElementById('app').innerHTML =
+        renderTopbar({
+          roleLabel: 'Administrador',
+          userName: view.me.name,
+          roleColor: ROLES.admin.color,
+          tabs,
+          activeTab: uiState.tab
+        }) + `<main class="shell">${content}</main>`
+
+      document.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.onclick = () => {
+          uiState.tab = btn.dataset.tab
+          history.replaceState(null, '', '#' + uiState.tab)
+          render()
+        }
+      })
+
+      const binders = {
+        panel: bindBoardEvents,
+        barra: bindSheetEvents,
+        traslados: bindTransfersEvents,
+        caja: bindCashEvents,
+        informes: bindReportsEvents,
+        ajustes: bindSettingsEvents
+      }
+      binders[uiState.tab]?.(ctx)
+    }
+
+    render()
+  </script>
+</body>
+</html>

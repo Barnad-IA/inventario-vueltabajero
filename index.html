@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="es-CO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090c14">
+  <title>Inventario · Grupo Vueltabajero</title>
+  <link rel="icon" href="./assets/logos/01_las_delicias_vueltabajero.png">
+  <link rel="stylesheet" href="./shared/base.css">
+</head>
+<body>
+  <header class="topbar-wrap">
+    <div class="shell topbar">
+      <a class="brand" href="./index.html">
+        <span class="brand-mark">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="./assets/icons.svg#boxes"></use></svg>
+        </span>
+        <span class="wordmark"><small>Grupo</small>Vueltabajero</span>
+      </a>
+      <div class="row">
+        <span class="tag warn">Vista previa · Demo local</span>
+        <span class="tag info">Listo para Supabase</span>
+        <button type="button" class="btn sm ghost" id="btn-reset-demo">Reiniciar datos demo</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="portal-hero">
+      <div class="eyebrow">Sistema de Inventario y Cuadre · 4 Discotecas</div>
+      <h1>Selecciona un perfil para visualizar su página</h1>
+      <p>Cada rol tiene su propia ruta independiente, diseñada con la misma arquitectura estática de <strong>vueltabajero.co</strong> y preparada para conectarse a Supabase.</p>
+      <div class="venue-strip" aria-label="Sedes del Grupo Vueltabajero">
+        <img src="./assets/logos/01_las_delicias_vueltabajero.png" alt="Las Delicias" title="Vueltabajero Las Delicias">
+        <img src="./assets/logos/02_el_centro_vueltabajero.png" alt="El Centro" title="Vueltabajero El Centro">
+        <img src="./assets/logos/03_mi_hermano_y_yo_blanco.png" alt="Mi Hermano y Yo" title="Mi Hermano y Yo">
+        <img src="./assets/logos/04_el_patiecito_retro.png" alt="El Patiecito Retro" title="El Patiecito Retro">
+      </div>
+    </section>
+
+    <section class="profile-grid" aria-label="Perfiles disponibles">
+      <!-- 1. ADMINISTRADOR -->
+      <a class="profile-card" href="./admin/index.html" style="--card-accent:#ffd31a">
+        <div class="profile-card-head">
+          <div class="profile-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#settings"></use></svg>
+          </div>
+          <div>
+            <h2>Administrador</h2>
+            <div class="who">José · Control operativo total</div>
+          </div>
+        </div>
+        <ul class="perm-list">
+          <li><strong class="ok">✓</strong> Tablero en vivo con botón <strong>+</strong> para entregar inventario inicial</li>
+          <li><strong class="ok">✓</strong> Revisión de Hojas de Cierre y notificaciones de traslados</li>
+          <li><strong class="ok">✓</strong> Control de caja, remesas e informes de las 4 sedes</li>
+          <li><strong class="ok">✓</strong> Catálogo (3 categorías), precios, costos, umbrales y cuentas</li>
+        </ul>
+        <div class="profile-card-foot">
+          <span class="route-code">/inventario/admin/</span>
+          <span class="btn sm primary" style="--role-color:#ffd31a">Abrir perfil →</span>
+        </div>
+      </a>
+
+      <!-- 2. PROPIETARIA -->
+      <a class="profile-card" href="./propietaria/index.html" style="--card-accent:#e6157e">
+        <div class="profile-card-head">
+          <div class="profile-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#wallet"></use></svg>
+          </div>
+          <div>
+            <h2>Propietaria</h2>
+            <div class="who">Dayana Torres · Dirección y banco</div>
+          </div>
+        </div>
+        <ul class="perm-list">
+          <li><strong class="ok">✓</strong> Resumen ejecutivo de ventas y utilidades del grupo</li>
+          <li><strong class="ok">✓</strong> Confirmación bancaria de remesas en 1 clic</li>
+          <li><strong class="ok">✓</strong> Revisión de descuentos, diferencias e informes</li>
+          <li class="no"><span>—</span> Vista gerencial sin ruido operativo de configuración</li>
+        </ul>
+        <div class="profile-card-foot">
+          <span class="route-code">/inventario/propietaria/</span>
+          <span class="btn sm primary" style="--role-color:#e6157e;color:#fff">Abrir perfil →</span>
+        </div>
+      </a>
+
+      <!-- 3. CONTADOR -->
+      <a class="profile-card" href="./contador/index.html" style="--card-accent:#38bdf8">
+        <div class="profile-card-head">
+          <div class="profile-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#chart-no-axes-combined"></use></svg>
+          </div>
+          <div>
+            <h2>Contador</h2>
+            <div class="who">David · Costos, márgenes y auditoría</div>
+          </div>
+        </div>
+        <ul class="perm-list">
+          <li><strong class="ok">✓</strong> Costos internos, utilidad bruta y margen % por sede</li>
+          <li><strong class="ok">✓</strong> Valorización de inventario (depósito, bodegas y barras)</li>
+          <li><strong class="ok">✓</strong> Conciliación de datáfono, transferencias, nómina y cartera</li>
+          <li><strong class="ok">✓</strong> Exportación contable a CSV y trazabilidad</li>
+        </ul>
+        <div class="profile-card-foot">
+          <span class="route-code">/inventario/contador/</span>
+          <span class="btn sm primary" style="--role-color:#38bdf8">Abrir perfil →</span>
+        </div>
+      </a>
+
+      <!-- 4. JEFE DE BARRA -->
+      <a class="profile-card" href="./barra/index.html" style="--card-accent:#22c55e">
+        <div class="profile-card-head">
+          <div class="profile-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#clipboard-list"></use></svg>
+          </div>
+          <div>
+            <h2>Jefe de Barra</h2>
+            <div class="who">María · Carlos · Andrea · Luis</div>
+          </div>
+        </div>
+        <ul class="perm-list">
+          <li><strong class="ok">✓</strong> Vista enfocada únicamente en su sede/barra asignada</li>
+          <li><strong class="ok">✓</strong> Verificación <strong>✓ / ✕</strong> de entregas de inventario inicial de José</li>
+          <li><strong class="ok">✓</strong> Hoja de Cierre (vie/sáb/dom) y traslados directos entre barras</li>
+          <li class="no"><span>✕</span> Sin acceso a costos internos ni datos de otras sedes</li>
+        </ul>
+        <div class="profile-card-foot">
+          <span class="route-code">/inventario/barra/</span>
+          <span class="btn sm primary" style="--role-color:#22c55e">Abrir perfil →</span>
+        </div>
+      </a>
+    </section>
+
+    <section class="panel" style="margin-top:26px">
+      <div class="between">
+        <div>
+          <h3>Datos compartidos entre las 4 páginas</h3>
+          <p class="small muted">Cualquier cambio que hagas en un perfil (por ejemplo, declarar una remesa desde <strong>Jefe de Barra</strong> o solicitar un traslado) aparece inmediatamente al abrir <strong>Propietaria</strong>, <strong>Administrador</strong> o <strong>Contador</strong>.</p>
+        </div>
+        <span class="tag ok" id="live-status">Sincronización local activa</span>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" hidden></div>
+  <script type="module">
+    import { resetDemoState, loadRawState } from './shared/store.js'
+    import { toast } from './shared/ui.js'
+
+    loadRawState()
+    document.getElementById('btn-reset-demo').onclick = () => {
+      resetDemoState()
+      toast('Datos de demostración reiniciados en las 4 sedes')
+    }
+  </script>
+</body>
+</html>

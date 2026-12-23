@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es-CO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090c14">
+  <title>Propietaria · Inventario Grupo Vueltabajero</title>
+  <link rel="icon" href="../assets/logos/01_las_delicias_vueltabajero.png">
+  <link rel="stylesheet" href="../shared/base.css">
+</head>
+<body>
+  <div id="app"></div>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module">
+    import { getScopedView, ROLES } from '../shared/store.js'
+    import { renderTopbar } from '../shared/ui.js'
+    import {
+      renderOwnerHomeView, bindOwnerHomeEvents,
+      renderCashView, bindCashEvents,
+      renderReportsView, bindReportsEvents
+    } from '../shared/views.js'
+
+    const uiState = { tab: location.hash.slice(1) || 'resumen', period: 'open', filterCat: 'all-cat', location: null, shiftId: null }
+
+    function render() {
+      const view = getScopedView('owner')
+      const pendingBank = view.shifts.filter(sh => sh.summary.remittance.declared && !sh.summary.remittance.confirmed).length
+      const tabs = [
+        { id: 'resumen', label: 'Resumen Ejecutivo', icon: 'layout-dashboard', badge: pendingBank },
+        { id: 'caja', label: 'Remesas y Caja', icon: 'wallet', badge: pendingBank },
+        { id: 'informes', label: 'Informes', icon: 'chart-no-axes-combined' }
+      ]
+      if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'resumen'
+
+      const ctx = { view, uiState, canOperate: false, rerender: render }
+      const content = {
+        resumen: () => renderOwnerHomeView(ctx),
+        caja: () => renderCashView(ctx),
+        informes: () => renderReportsView(ctx)
+      }[uiState.tab]()
+
+      document.getElementById('app').innerHTML =
+        renderTopbar({
+          roleLabel: 'Propietaria',
+          userName: view.me.name,
+          roleColor: ROLES.owner.color,
+          tabs,
+          activeTab: uiState.tab
+        }) + `<main class="shell">${content}</main>`
+
+      document.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.onclick = () => {
+          uiState.tab = btn.dataset.tab
+          history.replaceState(null, '', '#' + uiState.tab)
+          render()
+        }
+      })
+
+      const binders = {
+        resumen: bindOwnerHomeEvents,
+        caja: bindCashEvents,
+        informes: bindReportsEvents
+      }
+      binders[uiState.tab]?.(ctx)
+    }
+
+    render()
+  </script>
+</body>
+</html>
