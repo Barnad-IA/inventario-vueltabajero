@@ -9,6 +9,7 @@
 
 import { INV_CONFIG } from './supabase-config.js'
 import { getValidAccessToken } from './auth.js'
+import { checkBroadcastAlert } from './notifications.js'
 
 const BOGOTA_OFFSET_MS = 5 * 3600 * 1000
 export const todayBogota = () => new Date(Date.now() - BOGOTA_OFFSET_MS).toISOString().slice(0, 10)
@@ -403,6 +404,10 @@ function createSeedState() {
   return {
     version: 7,
     updatedAt: nowIso(),
+    settings: {
+      alertsEnabled: true,
+      broadcastAlert: null
+    },
     users,
     locations,
     products,
@@ -448,6 +453,7 @@ export function syncFromSupabase(onUpdated) {
   if (INV_CONFIG.mode !== 'supabase' || !INV_CONFIG.supabase.url) return Promise.resolve(false)
   return supaRpc('get_live_state').then(remote => {
     if (remote && remote.version === 7 && remote.products && remote.shifts) {
+      checkBroadcastAlert(remote)
       const local = loadRawState()
       if (!local.updatedAt || remote.updatedAt > local.updatedAt) {
         localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(remote))
@@ -613,6 +619,7 @@ export function getScopedView(role, activeUserId = null) {
     me,
     role,
     includeCost,
+    settings: raw.settings || { alertsEnabled: true, broadcastAlert: null },
     sites,
     categories: CATEGORIES,
     users,

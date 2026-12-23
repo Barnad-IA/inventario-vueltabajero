@@ -126,3 +126,24 @@ export async function sendCriticalAlert({ title, body, tag = 'vb-stock-critico',
     return false
   }
 }
+
+const LAST_BROADCAST_KEY = 'vb_last_broadcast_id'
+
+export function checkBroadcastAlert(state) {
+  const cfg = state?.settings
+  if (!cfg || cfg.alertsEnabled === false) return
+  const b = cfg.broadcastAlert
+  if (!b?.id) return
+  const seen = localStorage.getItem(LAST_BROADCAST_KEY)
+  if (seen === b.id) return
+  // Solo disparar alertas recientes (últimos 2 minutos) para no sonar al abrir días después
+  const ageMs = Date.now() - Date.parse(b.sentAt || '')
+  localStorage.setItem(LAST_BROADCAST_KEY, b.id)
+  if (Number.isNaN(ageMs) || ageMs > 120000) return
+  sendCriticalAlert({
+    title: b.title || 'Alerta · Grupo Vueltabajero',
+    body: b.body || 'Tienes una nueva notificación en el inventario.',
+    tag: `vb-bc-${b.id}`
+  })
+  toast(`${b.title}: ${b.body}`)
+}

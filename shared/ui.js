@@ -101,6 +101,8 @@ export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, 
   const initial = (userName || '?').trim()[0]?.toUpperCase() || '?'
   const alertState = notificationsStatus()
   const showInstall = !isStandalone()
+  // Botón discreto de activar permiso solo si aún no está concedido en este celular (una vez concedido desaparece de la barra)
+  const needsAlertSetup = alertState === 'default'
   return `
     <header class="topbar-wrap">
       <div class="shell topbar">
@@ -122,9 +124,7 @@ export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, 
         <div class="row" style="gap:6px;flex-wrap:nowrap">
           ${extraRight}
           ${showInstall ? `<button type="button" class="btn sm" data-install-pwa title="Instalar como app en este celular">Instalar App</button>` : ''}
-          <button type="button" class="btn sm ${alertState === 'granted' ? 'ok-btn' : ''}" data-alerts-btn title="${alertState === 'granted' ? 'Alertas activas · clic para probar' : 'Activar alertas con sonido y vibración'}">
-            ${alertState === 'granted' ? '🔔 Alertas OK' : '🔔 Alertas'}
-          </button>
+          ${needsAlertSetup ? `<button type="button" class="btn sm" data-alerts-btn title="Activar notificaciones en este celular">🔔 Activar</button>` : ''}
           <span class="profile-chip" title="${esc(userName)}">
             <span class="avatar">${esc(initial)}</span>
             <span>${esc(userName.split(' ')[0])}</span>

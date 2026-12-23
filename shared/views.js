@@ -11,7 +11,7 @@
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
 import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES } from './store.js'
 import { uploadProofToStorage } from './auth.js'
-import { haptic, sendCriticalAlert } from './notifications.js'
+import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission } from './notifications.js'
 
 const stockStatus = (val, min, warn) => {
   if (val == null) return 'unknown'
@@ -2481,14 +2481,54 @@ export function bindReportsEvents(ctx) {
    ===================================================================== */
 export function renderSettingsView(ctx) {
   const { view } = ctx
+  const alertsOn = view.settings?.alertsEnabled !== false
+  const perm = notificationsStatus()
   return `
     <div class="stack">
       <div class="between">
         <div>
-          <h1>Configuración de precios y costos</h1>
-          <p class="muted small">Edita precios de venta y costos internos. Los umbrales de alerta crítico/aviso se administran por sede desde la base de datos.</p>
+          <h1>Configuración y Notificaciones</h1>
+          <p class="muted small">Control global de notificaciones, pruebas en vivo con el equipo y edición de precios y costos internos.</p>
         </div>
         <button type="button" class="btn primary" id="btn-add-prod">${icon('plus', 16)} Nuevo producto</button>
+      </div>
+
+      <div class="panel stack">
+        <div class="between">
+          <div>
+            <h2>Notificaciones y Pruebas en Vivo (Capacitación)</h2>
+            <p class="small muted">Activa o desactiva las alertas para todos los usuarios y envía ejemplos reales a todos los celulares conectados.</p>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="toggle-global-alerts" ${alertsOn ? 'checked' : ''}>
+            <strong>${alertsOn ? 'Alertas activadas para todos' : 'Alertas desactivadas'}</strong>
+          </label>
+        </div>
+
+        <div class="grid2">
+          <div class="detail-capsule">
+            <div class="between">
+              <strong>Permiso en este dispositivo</strong>
+              <span class="tag ${perm === 'granted' ? 'ok' : perm === 'denied' ? 'bad' : 'warn'}">${perm === 'granted' ? 'Permitido' : perm === 'denied' ? 'Bloqueado' : 'Sin activar'}</span>
+            </div>
+            <p class="small muted">En cada celular del equipo solo hay que permitir notificaciones una vez al instalar la app.</p>
+            <div class="row" style="margin-top:4px">
+              <button type="button" class="btn sm ${perm === 'granted' ? 'ok-btn' : 'primary'}" id="btn-cfg-perm">${perm === 'granted' ? '🔔 Probar en este equipo' : '🔔 Activar en este equipo'}</button>
+            </div>
+          </div>
+
+          <div class="detail-capsule">
+            <strong>Enviar notificación de ejemplo a TODOS los celulares</strong>
+            <select id="demo-alert-preset" style="margin-top:4px">
+              <option value="transfer">Ejemplo: Traslado (El Patiecito → Las Delicias · 12 Corona)</option>
+              <option value="critical">Ejemplo: Stock crítico (Las Delicias · Corona bajó a 3 uds)</option>
+              <option value="delivery">Ejemplo: Nueva entrega de José (El Centro · Verificar ✓/✕)</option>
+            </select>
+            <button type="button" class="btn primary sm" id="btn-broadcast-all" style="margin-top:6px" ${alertsOn ? '' : 'disabled'}>
+              🔔 Enviar notificación a TODOS ahora
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="panel stack">
@@ -2537,6 +2577,70 @@ export function renderSettingsView(ctx) {
 
 export function bindSettingsEvents(ctx) {
   const { view, rerender } = ctx
+
+  const toggleAlerts = document.getElementById('toggle-global-alerts')
+  if (toggleAlerts) {
+    toggleAlerts.onchange = e => {
+      const enabled = e.target.checked
+      mutate(raw => {
+        raw.settings ??= { alertsEnabled: true, broadcastAlert: null }
+        raw.settings.alertsEnabled = enabled
+      })
+      toast(enabled ? 'Alertas activadas para todos los usuarios' : 'Alertas desactivadas globalmente')
+      rerender()
+    }
+  }
+
+  const permBtn = document.getElementById('btn-cfg-perm')
+  if (permBtn) {
+    permBtn.onclick = async () => {
+      if (notificationsStatus() === 'granted') {
+        await sendCriticalAlert({
+          title: '🔔 Prueba local · Vueltabajero',
+          body: 'Las notificaciones con sonido y vibración funcionan correctamente en este dispositivo.',
+          tag: 'vb-local-test'
+        })
+        toast('Notificación de prueba enviada en este equipo')
+      } else {
+        await requestAlertsPermission()
+        rerender()
+      }
+    }
+  }
+
+  const broadcastBtn = document.getElementById('btn-broadcast-all')
+  if (broadcastBtn) {
+    broadcastBtn.onclick = async () => {
+      const preset = document.getElementById('demo-alert-preset')?.value || 'transfer'
+      const presets = {
+        transfer: {
+          title: '📦 Traslado entrante · Las Delicias',
+          body: 'El Patiecito Retro te envió Corona 355 ml × 12 uds. Entra a Mi Barra para confirmar.'
+        },
+        critical: {
+          title: '⚠️ Stock crítico · Las Delicias',
+          body: 'Corona 355 ml bajó a 3 unidades (mínimo 10). Revisar reposición.'
+        },
+        delivery: {
+          title: '📋 Nueva entrega de José · El Centro',
+          body: 'José envió el inventario inicial de la semana. Entra a Mi Barra para verificar ✓ / ✕.'
+        }
+      }
+      const chosen = presets[preset] || presets.transfer
+      mutate((raw, { uid, nowIso }) => {
+        raw.settings ??= { alertsEnabled: true, broadcastAlert: null }
+        raw.settings.broadcastAlert = {
+          id: uid('bc'),
+          title: chosen.title,
+          body: chosen.body,
+          sentAt: nowIso()
+        }
+      })
+      await sendCriticalAlert({ title: chosen.title, body: chosen.body, tag: 'vb-bc-local' })
+      toast('Notificación enviada a TODOS los celulares conectados (llega en ~3 seg)')
+    }
+  }
+
   const addBtn = document.getElementById('btn-add-prod')
   if (addBtn) {
     addBtn.onclick = () => {
