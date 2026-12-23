@@ -9,7 +9,7 @@
    ===================================================================== */
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
-import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES } from './store.js'
+import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff } from './store.js'
 import { uploadProofToStorage, logout } from './auth.js'
 import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission } from './notifications.js'
 
@@ -114,15 +114,22 @@ function openDeliveryModal(view, siteId, rerender) {
                 const catIdx = view.categories.indexOf(p.category)
                 const rawVal = draftRaw[p.id] ?? ''
                 const bad = !parseStrictQty(rawVal).ok
+                const boxSize = p.box || 30
+                const isBeer = p.category === 'Cervezas'
                 return `<tr>
                   <td>
-                    <div class="row" style="gap:10px;flex-wrap:nowrap">
+                    <div class="verify-item-head">
                       ${productVisual(p, catIdx)}
-                      <div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.subcat || p.size)}</div></div>
+                      <div style="min-width:0"><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.subcat || p.size)}${isBeer ? ` · Caja ×${boxSize}` : ''}</div></div>
                     </div>
                   </td>
                   <td class="small muted">${esc(p.category)}</td>
-                  <td class="right"><input type="text" inputmode="numeric" class="inline-num ${bad ? 'input-invalid' : ''}" data-draft-qty="${esc(p.id)}" value="${esc(rawVal)}" placeholder="0"></td>
+                  <td class="right">
+                    <div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:nowrap">
+                      ${isBeer ? `<button type="button" class="box-add-btn" data-add-box="${esc(p.id)}" data-box-qty="${boxSize}" title="Sumar 1 caja (${boxSize} uds)">+1 caja (×${boxSize})</button>` : ''}
+                      <input type="text" inputmode="numeric" class="inline-num ${bad ? 'input-invalid' : ''}" data-draft-qty="${esc(p.id)}" value="${esc(rawVal)}" placeholder="0">
+                    </div>
+                  </td>
                 </tr>`
               }).join('')}
             </tbody>
@@ -194,6 +201,21 @@ function openDeliveryModal(view, siteId, rerender) {
           }
           const btn = dlg.querySelector('#btn-del-review')
           btn.textContent = `Revisar resumen (${chosen.length}) →`
+        }
+      })
+      dlg.querySelectorAll('[data-add-box]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.addBox
+          const add = parseInt(btn.dataset.boxQty, 10) || 30
+          const inp = dlg.querySelector(`[data-draft-qty="${id}"]`)
+          const cur = parseStrictQty(draftRaw[id])
+          const next = (cur.ok ? cur.value : 0) + add
+          draftRaw[id] = String(next)
+          if (inp) {
+            inp.value = String(next)
+            inp.classList.remove('input-invalid')
+            inp.dispatchEvent(new Event('input'))
+          }
         }
       })
       dlg.querySelectorAll('[data-del-cat]').forEach(btn => {
@@ -364,9 +386,9 @@ function renderPendingDeliveriesBanner(view) {
             const rowCls = it.check === 'ok' ? 'ok-state' : it.check === 'diff' ? 'bad-state' : ''
             return `
               <div class="verify-row ${rowCls}">
-                <div class="row" style="gap:12px">
+                <div class="verify-item-head">
                   ${productVisual(p, catIdx)}
-                  <div>
+                  <div style="min-width:0">
                     <strong>${esc(p?.name || it.product)}</strong>
                     <div class="small muted">José envió: <strong style="color:#fff">${fmt(it.qtySent)} uds</strong> ${p?.size ? `· ${esc(p.size)}` : ''}</div>
                     ${it.check === 'diff' ? `<div class="small bad">Reportado: <strong>${fmt(it.qtyReceived)} uds</strong> ${it.note ? `· "${esc(it.note)}"` : ''}</div>` : ''}
@@ -778,9 +800,9 @@ function renderIncomingTransfersBanner(view) {
             const fromSite = SITES.find(s => s.id === t.from)
             return `
               <div class="verify-row">
-                <div class="row" style="gap:12px">
+                <div class="verify-item-head">
                   ${productVisual(p, view.categories.indexOf(p?.category || 'Cervezas'))}
-                  <div>
+                  <div style="min-width:0">
                     <strong>${esc(p?.name || t.product)} × ${fmt(t.qty)} uds</strong>
                     <div class="small muted">Desde: <strong style="color:${fromSite?.color || '#fff'}">${esc(fromSite?.name || t.from)}</strong> · ${esc(t.reason)}</div>
                   </div>
@@ -808,9 +830,9 @@ function renderIncomingTransfersBanner(view) {
             const reqSite = SITES.find(s => s.id === t.to)
             return `
               <div class="verify-row">
-                <div class="row" style="gap:12px">
+                <div class="verify-item-head">
                   ${productVisual(p, view.categories.indexOf(p?.category || 'Licores'))}
-                  <div>
+                  <div style="min-width:0">
                     <strong>${esc(p?.name || t.product)} × ${fmt(t.qty)} uds</strong>
                     <div class="small muted">Pide: <strong style="color:${reqSite?.color || '#fff'}">${esc(reqSite?.name || t.to)}</strong> · ${esc(t.reason)}</div>
                   </div>
@@ -824,41 +846,15 @@ function renderIncomingTransfersBanner(view) {
   return html
 }
 
-function openStartSellingModal(view, site, shift, rerender) {
-  const dlg = modal(`Empezar a vender · ${site.name}`, `
-    <div class="stack">
-      <div class="notice ok">
-        <strong>¿Confirmas que vas a empezar a vender ahora en ${esc(site.name)}?</strong><br>
-        El sistema registrará la hora exacta de inicio de venta (${timeShort(new Date().toISOString())}). Durante la jornada recuerda registrar novedades (Recompra, Daño, Cortesía, E.A.) y transferencias.
-      </div>
-      <div class="form-actions row">
-        <button type="button" class="btn ghost" data-cancel-sell>Cancelar</button>
-        <button type="button" class="btn primary" id="btn-confirm-sell">▶ Sí, empezar a vender</button>
-      </div>
-    </div>`)
-  dlg.querySelector('[data-cancel-sell]').onclick = () => dlg.close()
-  dlg.querySelector('#btn-confirm-sell').onclick = () => {
-    mutate((raw, { nowIso }) => {
-      const sh = raw.shifts.find(x => x.id === shift.id)
-      if (sh) {
-        sh.selling = true
-        sh.sellingStartedAt = nowIso()
-      }
-    })
-    dlg.close()
-    toast(`Venta iniciada en ${site.name}`)
-    rerender()
-  }
-}
-
 function openStartClosingModal(site, shift, onProceed) {
-  const started = shift.sellingStartedAt ? timeShort(shift.sellingStartedAt) : timeShort(shift.openedAt)
   const nowStr = timeShort(new Date().toISOString())
+  const bDate = businessDateBogota()
+  const madrug = isMadrugadaCutoff()
   const dlg = modal(`Hacer cierre · ${site.name}`, `
     <div class="stack">
       <div class="notice warn">
-        <strong>Estás a punto de registrar el cierre de hoy (${dateShort(shift.date)})</strong><br>
-        Período de venta: desde las <strong>${started}</strong> hasta ahora (<strong>${nowStr}</strong>).<br>
+        <strong>Estás a punto de registrar el cierre de la jornada ${dateShort(shift.date || bDate)}</strong><br>
+        Hora actual: <strong>${nowStr}</strong>${madrug ? ' (antes de las 5:00 a. m. → corresponde a la jornada nocturna en curso)' : ' (corte automático de jornadas a las 5:00 a. m.)'}.<br>
         Al confirmar pasarás a la <strong>Hoja de Cierre</strong> para ingresar el conteo final (físico o por chapitas).
       </div>
       <div class="form-actions row">
@@ -885,7 +881,7 @@ function openCloseBarSummaryModal(view, shift, rerender) {
     <div class="stack">
       <div class="notice warn">
         <strong>¿Confirmas que estás cerrando ${esc(site?.name || shift.location)} (${dateShort(shift.date)})?</strong><br>
-        Revisa el resumen de <strong>Antes vs. Ahora</strong> antes de cerrar definitivamente la jornada.
+        Revisa el resumen de <strong>Antes vs. Ahora</strong>. Al cerrar, el inventario final pasará automáticamente como <strong>Inicial</strong> de la siguiente jornada.
       </div>
       <div class="table-wrap">
         <table>
@@ -911,15 +907,11 @@ function openCloseBarSummaryModal(view, shift, rerender) {
     </div>`, true)
   dlg.querySelector('[data-cancel-final-close]').onclick = () => dlg.close()
   dlg.querySelector('#btn-confirm-final-close').onclick = () => {
-    mutate((raw, { nowIso }) => {
-      const sh = raw.shifts.find(x => x.id === shift.id)
-      if (sh) {
-        sh.status = 'closed'
-        sh.closedAt = nowIso()
-      }
+    mutate(raw => {
+      closeShiftAndCarryOver(raw, shift.id)
     })
     dlg.close()
-    toast(`Jornada cerrada en ${site?.name || shift.location}`)
+    toast(`Jornada cerrada en ${site?.name || shift.location}. El final pasó automáticamente como Inicial del siguiente turno.`)
     rerender()
   }
 }
@@ -984,7 +976,7 @@ export function renderBoardView(ctx) {
         ? view.products.filter(p => (shift?.summary.sheet.find(x => x.product === p.id)?.final ?? 0) <= p.min).map(p => p.id)
         : view.products.filter(p => p.category === filterCat).map(p => p.id)
     const tiles = keys.map(k => renderTile(site, shift, k)).join('')
-    const isSelling = openShift?.selling
+    const activeBizDate = openShift?.date || businessDateBogota()
 
     return `
       <div class="stack">
@@ -996,18 +988,17 @@ export function renderBoardView(ctx) {
           <div class="venue-wide-head">
             <div class="venue-wide-brand">
               <img src="../assets/logos/${esc(site.logo)}" alt="${esc(site.name)}">
-              <div>
+              <div style="min-width:0">
                 <div class="eyebrow" style="color:${site.color}">${esc(site.concept)}</div>
                 <h1 style="margin-top:2px">${esc(site.name)}</h1>
                 <div class="row small muted" style="gap:8px;margin-top:4px">
-                  <span class="status-dot ${isSelling ? 'live' : ''}"><i></i> ${isSelling ? `Vendiendo desde ${timeShort(openShift.sellingStartedAt)}` : 'En preparación (aún no inicia venta)'}</span>
+                  <span class="status-dot live"><i></i> Jornada ${dateShort(activeBizDate)} · Corte 5:00 a. m.</span>
                   <span>·</span>
                   <span>Responsable: <strong style="color:#fff">${esc(view.me.name)}</strong></span>
                 </div>
               </div>
             </div>
             <div class="row">
-              ${openShift && !isSelling ? `<button type="button" class="btn primary" id="btn-start-selling">▶ Empezar a vender</button>` : ''}
               <select id="board-filter" aria-label="Filtrar categoría">
                 <option value="all-cat" ${filterCat === 'all-cat' ? 'selected' : ''}>Todas las categorías (3)</option>
                 <option value="critical" ${filterCat === 'critical' ? 'selected' : ''}>Solo stock crítico</option>
@@ -1034,19 +1025,19 @@ export function renderBoardView(ctx) {
 
           <div class="tile-grid-3">${tiles || '<div class="empty full">Sin productos para este filtro</div>'}</div>
 
-          ${openShift && isSelling ? `
+          ${openShift ? `
             <div class="closure-cards">
               <div class="closure-card">
                 <div>
                   <h3>Cierre diario</h3>
-                  <p>Registra el conteo final de esta noche (viernes, sábado o domingo) en la Hoja de Cierre.</p>
+                  <p>Registra el conteo final de esta jornada (corte automático 5:00 a. m.) en la Hoja de Cierre.</p>
                 </div>
                 <button type="button" class="btn primary" id="btn-start-closing">${icon('clipboard-list', 16)} Hacer cierre</button>
               </div>
               <div class="closure-card weekly">
                 <div>
                   <h3>Cierre semanal</h3>
-                  <p>Cierre definitivo de la barra al terminar el fin de semana, con resumen Antes vs. Ahora.</p>
+                  <p>Cierra la jornada y pasa el conteo final automáticamente como Inicial del siguiente turno.</p>
                 </div>
                 <button type="button" class="btn danger" id="btn-bar-close-now">Cerrar barra</button>
               </div>
@@ -1165,12 +1156,10 @@ export function bindBoardEvents(ctx) {
     }
   })
 
-  // Acciones integradas de Mi Barra (Empezar a vender, Hacer cierre, Cerrar barra, Novedades rápidas)
+  // Acciones integradas de Mi Barra (Hacer cierre, Cerrar barra, Novedades rápidas)
   if (view.role === 'bar' && view.sites.length === 1) {
     const site = view.sites[0]
     const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
-    const sellBtn = document.getElementById('btn-start-selling')
-    if (sellBtn && openShift) sellBtn.onclick = () => openStartSellingModal(view, site, openShift, rerender)
 
     const closeGoBtn = document.getElementById('btn-start-closing')
     if (closeGoBtn && openShift) {
@@ -1871,18 +1860,58 @@ export function renderCashView(ctx) {
       </div>
 
       ${shift ? `
+        <div class="cuadre-verdict ${Math.abs(s.diff) < 1000 ? 'ok' : s.diff < 0 ? 'bad' : 'warn'}" id="cuadre-verdict-box">
+          <div>
+            <div class="eyebrow">${Math.abs(s.diff) < 1000 ? 'Veredicto de cuadre' : s.diff < 0 ? 'Descuadre detectado' : 'Sobrante en caja'}</div>
+            <strong style="font-size:1.15rem">${Math.abs(s.diff) < 1000 ? '✓ BARRA CUADRADA' : s.diff < 0 ? `⚠ FALTAN ${money(Math.abs(s.diff))} POR SOPORTAR` : `ℹ SOBRANTE DE ${money(s.diff)}`}</strong>
+            <div class="small muted">Venta esperada: ${money(s.expectedCollection)} · Total soportado (Efectivo + Datáfono + Transf. + Nómina): ${money(s.collected)}</div>
+          </div>
+          <span class="tag ${Math.abs(s.diff) < 1000 ? 'ok' : s.diff < 0 ? 'bad' : 'warn'}">${s.diff >= 0 ? '+' : ''}${money(s.diff)}</span>
+        </div>
+
         <div class="grid4">
           <div class="metric"><span>Venta neta</span><strong class="money">${money(s.netSales)}</strong><small>Bruta ${money(s.gross)} − Desc. ${money(s.discounts)}</small></div>
-          <div class="metric"><span>Total soportado</span><strong class="money info">${money(s.collected)}</strong><small>Datáfono + Transf. barra + Efectivo</small></div>
+          <div class="metric"><span>Total soportado</span><strong class="money info">${money(s.collected)}</strong><small>Efectivo + Datáfono + Transf. barra</small></div>
           <div class="metric"><span>Diferencia</span><strong class="money ${Math.abs(s.diff) < 1000 ? 'ok' : 'bad'}">${s.diff >= 0 ? '+' : ''}${money(s.diff)}</strong><small>${Math.abs(s.diff) < 1000 ? 'Cuadrado' : 'Requiere revisión'}</small></div>
           <div class="metric highlight"><span>Remesa a Dayana</span><strong class="money warn">${money(s.transferBalanceDue)}</strong><small><span class="tag ${rem.cls}">${rem.txt}</span></small></div>
         </div>
+
+        ${canEditCash ? `
+          <form class="panel stack" id="direct-cash-form">
+            <div class="between">
+              <div>
+                <h2>Registrar dinero de la jornada (Efectivo · Datáfono · Transferencias)</h2>
+                <p class="small muted">Digita lo que contaste en efectivo y el cierre de datáfono para verificar al instante si la barra cuadró.</p>
+              </div>
+              <button type="button" class="btn sm" id="btn-add-transfer">${icon('plus', 14)} Agregar transferencia</button>
+            </div>
+            <div class="cash-direct-grid">
+              <label class="field">
+                <span>💵 Efectivo contado (sin base, COP)</span>
+                <input name="cashCounted" type="text" inputmode="numeric" value="${shift.cash.cashCounted || 0}" required>
+              </label>
+              <label class="field">
+                <span>💳 Datáfono (equipo empresarial, COP)</span>
+                <input name="voucher" type="text" inputmode="numeric" value="${shift.cash.voucher || 0}" required>
+              </label>
+              <label class="field">
+                <span>📲 Transferencias registradas (suma automática)</span>
+                <input type="text" value="${money(s.transfersTotal)}" disabled>
+              </label>
+            </div>
+            <div class="between" style="gap:12px;flex-wrap:wrap">
+              <label class="field" style="flex:1;min-width:220px">
+                <span>Observación de cuadre (opcional)</span>
+                <input name="note" value="${esc(shift.cash.note || '')}" placeholder="Ej: Efectivo entregado a José / diferencia por revisar">
+              </label>
+              <button type="submit" class="btn primary" style="align-self:flex-end;min-height:42px">${icon('check', 16)} Guardar efectivo y datáfono</button>
+            </div>
+          </form>` : ''}
 
         <div class="grid2">
           <div class="panel stack">
             <div class="between">
               <h2>Desglose de recaudos</h2>
-              ${canEditCash ? `<button type="button" class="btn sm" id="btn-edit-cash">${icon('plus', 14)} Actualizar valores</button>` : ''}
             </div>
             <div class="table-wrap">
               <table>
@@ -1958,44 +1987,47 @@ export function bindCashEvents(ctx) {
     row.onclick = () => openCashDetailCapsule(view, shift, row.dataset.cashDetail)
   })
 
-  const editBtn = document.getElementById('btn-edit-cash')
-  if (editBtn) {
-    editBtn.onclick = () => {
-      formModal('Actualizar arqueo de caja', `
-        <label class="field">Datáfono (COP)<input name="voucher" type="number" min="0" value="${shift.cash.voucher || 0}" required></label>
-        <label class="field">Efectivo contado (COP)<input name="cashCounted" type="number" min="0" value="${shift.cash.cashCounted || 0}" required></label>
-        <label class="field full">Observación de cuadre<textarea name="note" rows="2">${esc(shift.cash.note || '')}</textarea></label>
-      `, data => {
-        mutate(raw => {
-          const sh = raw.shifts.find(x => x.id === shift.id)
-          sh.cash.voucher = parseInt(data.voucher, 10) || 0
-          sh.cash.cashCounted = parseInt(data.cashCounted, 10) || 0
-          sh.cash.note = (data.note || '').trim()
-        })
-        toast('Arqueo actualizado')
-        rerender()
+  const directForm = document.getElementById('direct-cash-form')
+  if (directForm) {
+    directForm.onsubmit = e => {
+      e.preventDefault()
+      const fd = new FormData(directForm)
+      const pCash = parseStrictQty(fd.get('cashCounted'))
+      const pVouch = parseStrictQty(fd.get('voucher'))
+      if (!pCash.ok || !pVouch.ok) {
+        return toast('Solo se permiten números enteros positivos en Efectivo y Datáfono (sin negativos ni letras).', true)
+      }
+      mutate(raw => {
+        const sh = raw.shifts.find(x => x.id === shift.id)
+        sh.cash.cashCounted = pCash.value
+        sh.cash.voucher = pVouch.value
+        sh.cash.note = String(fd.get('note') || '').trim()
       })
+      toast('Efectivo y datáfono guardados · cuadre actualizado')
+      rerender()
     }
   }
 
   const addTrBtn = document.getElementById('btn-add-transfer')
   if (addTrBtn) {
     addTrBtn.onclick = () => {
-      formModal('Registrar transferencia de cliente', `
-        <label class="field">Monto (COP)<input name="amount" type="number" min="1000" required></label>
-        <label class="field">Hora<input name="time" value="01:15" required></label>
+      formModal('Registrar transferencia de barra', `
+        <label class="field">Monto (COP)<input name="amount" type="text" inputmode="numeric" required></label>
+        <label class="field">Hora<input name="time" value="${timeShort(new Date().toISOString())}" required></label>
         <label class="field full">Referencia / comprobante<input name="reference" placeholder="Ej: NEQUI-8841" required></label>
       `, data => {
+        const parsed = parseStrictQty(data.amount)
+        if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
         mutate((raw, { uid }) => {
           const sh = raw.shifts.find(x => x.id === shift.id)
           sh.cash.transfers.push({
             id: uid('tr'),
-            amount: parseInt(data.amount, 10) || 0,
+            amount: parsed.value,
             time: data.time.trim(),
             reference: data.reference.trim()
           })
         })
-        toast('Transferencia agregada')
+        toast('Transferencia registrada en barra')
         rerender()
       }, 'Agregar')
     }

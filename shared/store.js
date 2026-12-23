@@ -12,7 +12,14 @@ import { getValidAccessToken } from './auth.js'
 import { checkBroadcastAlert } from './notifications.js'
 
 const BOGOTA_OFFSET_MS = 5 * 3600 * 1000
-export const todayBogota = () => new Date(Date.now() - BOGOTA_OFFSET_MS).toISOString().slice(0, 10)
+const NIGHT_CUTOFF_HOURS = 5 // Corte automático 5:00 a. m.: antes de 5 a.m. pertenece a la jornada anterior
+export const todayBogota = (ts = Date.now()) =>
+  new Date(ts - (BOGOTA_OFFSET_MS + NIGHT_CUTOFF_HOURS * 3600 * 1000)).toISOString().slice(0, 10)
+export const businessDateBogota = todayBogota
+export const isMadrugadaCutoff = (ts = Date.now()) => {
+  const bogotaHour = new Date(ts - BOGOTA_OFFSET_MS).getUTCHours()
+  return bogotaHour < NIGHT_CUTOFF_HOURS
+}
 const nowIso = () => new Date().toISOString()
 const uid = (p = 'id') => `${p}-${Math.random().toString(36).slice(2, 9)}`
 const addDays = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
@@ -92,10 +99,10 @@ export const CATEGORY_HERO_IMAGE = {
 
 // [id, name, subcat, category, price, cost, min, warn, box, image]
 const SEED_PRODUCTS = [
-  // CERVEZAS (6)
-  ['vb-1',  'Águila Light x4',          'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 24, '02_aguila_light.png'],
-  ['vb-2',  'Águila Original x4',       'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 24, '03_aguila_original.png'],
-  ['vb-3',  'Club Colombia',            'Cervezas',    'Cervezas',    10000,  3200,  10, 24, 24, '04_club_colombia.png'],
+  // CERVEZAS (6) — Águila y Club Colombia en cajas de 30; Corona y Stella en cajas de 24
+  ['vb-1',  'Águila Light x4',          'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '02_aguila_light.png'],
+  ['vb-2',  'Águila Original x4',       'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '03_aguila_original.png'],
+  ['vb-3',  'Club Colombia',            'Cervezas',    'Cervezas',    10000,  3200,  10, 24, 30, '04_club_colombia.png'],
   ['vb-4',  'Corona 355 ml',            'Cervezas',    'Cervezas',    12000,  4500,  10, 24, 24, '01_corona.png'],
   ['vb-5',  'Stella Artois',            'Cervezas',    'Cervezas',    15000,  5000,   6, 16, 24, '05_stella_artois.png'],
   ['vb-6',  'Michelada',                'Cervezas',    'Cervezas',     5000,  2000,   6, 14, 12, '06_michelada.png'],
@@ -313,10 +320,8 @@ function createSeedState() {
       date: today,
       user: bm.user,
       status: 'open',
-      selling: bm.site !== 'las-delicias', // Las Delicias inicia en preparación (jueves) para mostrar botón "Empezar a vender"
       initialDelivered: bm.site !== 'el-patiecito', // El Patiecito muestra botón grande "+ Sumar inventario inicial"
       openedAt: today + 'T23:00:00Z',
-      sellingStartedAt: bm.site !== 'las-delicias' ? today + 'T23:15:00Z' : null,
       closedAt: null,
       lines: openLines,
       audits: {},
@@ -448,10 +453,33 @@ async function supaRpc(fn, body = {}) {
   return r.json().catch(() => null)
 }
 
+const PENDING_SYNC_KEY = 'vb_inv_pending_sync'
 let syncTimer = null
+
+export function hasPendingOfflineSync() {
+  return localStorage.getItem(PENDING_SYNC_KEY) === '1'
+}
+
+export function flushPendingSync() {
+  if (INV_CONFIG.mode !== 'supabase' || !INV_CONFIG.supabase.url) return Promise.resolve(false)
+  if (!hasPendingOfflineSync()) return Promise.resolve(false)
+  const local = loadRawState()
+  return supaRpc('save_live_state', { p_payload: local }).then(res => {
+    if (res !== null) localStorage.removeItem(PENDING_SYNC_KEY)
+    return res !== null
+  }).catch(() => false)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { flushPendingSync() })
+}
+
 export function syncFromSupabase(onUpdated) {
   if (INV_CONFIG.mode !== 'supabase' || !INV_CONFIG.supabase.url) return Promise.resolve(false)
-  return supaRpc('get_live_state').then(remote => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(false)
+  // Si hay cambios guardados sin internet, subirlos primero para no perderlos
+  const pushFirst = hasPendingOfflineSync() ? flushPendingSync() : Promise.resolve(false)
+  return pushFirst.then(() => supaRpc('get_live_state')).then(remote => {
     if (remote && remote.version === 7 && remote.products && remote.shifts) {
       checkBroadcastAlert(remote)
       const local = loadRawState()
@@ -472,11 +500,73 @@ export function saveRawState(state) {
   state.updatedAt = nowIso()
   localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(state))
   if (INV_CONFIG.mode === 'supabase' && INV_CONFIG.supabase.url) {
+    localStorage.setItem(PENDING_SYNC_KEY, '1')
     clearTimeout(syncTimer)
     syncTimer = setTimeout(() => {
-      supaRpc('save_live_state', { p_payload: state }).catch(() => {})
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+      supaRpc('save_live_state', { p_payload: state }).then(res => {
+        if (res !== null) localStorage.removeItem(PENDING_SYNC_KEY)
+      }).catch(() => {})
     }, 250)
   }
+}
+
+/* Empalme automático: cierra la jornada actual y abre la siguiente con Inicial = Final */
+export function closeShiftAndCarryOver(raw, shiftId) {
+  const sh = raw.shifts.find(x => x.id === shiftId)
+  if (!sh || sh.status === 'closed') return null
+  const closedAt = nowIso()
+  sh.status = 'closed'
+  sh.closedAt = closedAt
+
+  // Sincronizar stock físico de la sede con el conteo final cerrado
+  if (!raw.stock[sh.location]) raw.stock[sh.location] = {}
+  const nextLines = {}
+  for (const p of raw.products) {
+    const prevLine = sh.lines[p.id] || { initial: 0, final: 0, price: p.price, cost: p.cost, method: 'physical' }
+    const carryQty = prevLine.final != null ? Math.max(0, Number(prevLine.final)) : Math.max(0, Number(prevLine.initial || 0))
+    raw.stock[sh.location][p.id] = { qty: carryQty, at: closedAt }
+    nextLines[p.id] = {
+      initial: carryQty,
+      final: carryQty,
+      price: p.price,
+      cost: p.cost,
+      method: p.category === 'Cervezas' ? 'caps' : 'physical',
+      at: closedAt
+    }
+  }
+
+  // Abrir automáticamente la jornada del día siguiente con Inicial = Final de hoy
+  const nextDate = addDays(sh.date, 1)
+  const alreadyOpen = raw.shifts.find(x => x.location === sh.location && x.status === 'open')
+  if (!alreadyOpen) {
+    const nextShift = {
+      id: uid(`sh-${sh.location.slice(0, 4)}`),
+      location: sh.location,
+      date: nextDate,
+      user: sh.user,
+      status: 'open',
+      initialDelivered: false,
+      openedAt: closedAt,
+      closedAt: null,
+      lines: nextLines,
+      audits: {},
+      cash: {
+        cashCounted: 0,
+        voucher: 0,
+        transfers: [],
+        discounts: [],
+        payroll: [],
+        receivables: [],
+        recompras: [],
+        remittance: { declared: false, amount: 0, declaredAt: null, declaredBy: null, reference: '', proofImage: null, confirmed: false, confirmedAt: null, confirmedBy: null },
+        note: ''
+      }
+    }
+    raw.shifts.push(nextShift)
+    return nextShift
+  }
+  return alreadyOpen
 }
 
 export function resetDemoState() {

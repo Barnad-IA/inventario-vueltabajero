@@ -62,11 +62,19 @@ export async function getValidAccessToken() {
   if (!s?.access_token) return null
   if (s.expires_at - 60 < Date.now() / 1000) {
     if (!s.refresh_token) { saveSession(null); return null }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      // Sin internet: conservar sesión local para trabajar offline sin expulsar al usuario
+      return s.access_token
+    }
     try {
       const refreshed = await authFetch('token?grant_type=refresh_token', { refresh_token: s.refresh_token })
       saveSession(refreshed)
       s = getStoredSession()
-    } catch {
+    } catch (err) {
+      // Solo cerrar sesión si el servidor rechazó el token; si es fallo de red, mantener modo offline
+      const msg = String(err?.message || '').toLowerCase()
+      const isNetworkErr = err instanceof TypeError || msg.includes('failed to fetch') || msg.includes('network')
+      if (isNetworkErr) return s.access_token
       saveSession(null)
       return null
     }
@@ -76,15 +84,19 @@ export async function getValidAccessToken() {
 
 export async function fetchMyProfile(token) {
   const { url, anonKey } = INV_CONFIG.supabase
-  const r = await fetch(`${url}/rest/v1/rpc/get_my_profile`, {
-    method: 'POST',
-    headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: '{}'
-  })
-  if (!r.ok) return null
-  const prof = await r.json().catch(() => null)
-  if (prof) localStorage.setItem(PROF_KEY, JSON.stringify(prof))
-  return prof
+  try {
+    const r = await fetch(`${url}/rest/v1/rpc/get_my_profile`, {
+      method: 'POST',
+      headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: '{}'
+    })
+    if (!r.ok) return null
+    const prof = await r.json().catch(() => null)
+    if (prof) localStorage.setItem(PROF_KEY, JSON.stringify(prof))
+    return prof
+  } catch {
+    return null
+  }
 }
 
 export async function loginWithPassword(email, password) {
