@@ -9,7 +9,7 @@
    ===================================================================== */
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
-import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff } from './store.js'
+import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest } from './store.js'
 import { uploadProofToStorage, logout } from './auth.js'
 import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission } from './notifications.js'
 
@@ -609,7 +609,7 @@ function openRequestTransferModal(view, rerender) {
   const mySiteId = view.me.locations[0]
   const mySite = view.sites.find(s => s.id === mySiteId) || { id: mySiteId, name: mySiteId }
   formModal(`Pedir producto para ${mySite.name}`, `
-    <div class="notice full">Tu solicitud le aparecerá de inmediato a las otras 3 barras. La barra que tenga disponibilidad podrá enviártelo con un clic.</div>
+    <div class="notice full">El sistema consultará automáticamente el stock de las otras 3 barras y <strong>avisará únicamente a las que sí tengan disponibilidad</strong>.</div>
     <label class="field full">¿Qué producto necesitas?
       <select name="product" required>
         ${view.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
@@ -620,13 +620,23 @@ function openRequestTransferModal(view, rerender) {
   `, data => {
     const parsed = parseStrictQty(data.qty)
     if (!parsed.ok || parsed.value < 1) throw new Error('Ingresa una cantidad válida (número entero mayor a 0).')
+    let notifiedNames = []
+    let blockedMsg = ''
     mutate((raw, { uid, nowIso }) => {
+      const eligible = findEligibleBarsForRequest(raw, mySiteId, data.product, parsed.value)
+      if (!eligible.length) {
+        const prodName = raw.products.find(p => p.id === data.product)?.name || data.product
+        blockedMsg = `Ninguna otra barra tiene stock suficiente de ${prodName} (×${parsed.value} uds) en este momento.`
+        return
+      }
+      notifiedNames = eligible.map(id => SITES.find(s => s.id === id)?.name || id)
       raw.transfers.unshift({
         id: uid('tr'),
         product: data.product,
         qty: parsed.value,
         from: null,
         to: mySiteId,
+        eligibleFrom: eligible,
         status: 'requested',
         reason: (data.reason || '').trim() || 'Solicitud de apoyo a otras barras',
         requestedBy: view.me.id,
@@ -637,9 +647,10 @@ function openRequestTransferModal(view, rerender) {
         receivedAt: null
       })
     })
-    toast('Solicitud enviada a las demás barras')
+    if (blockedMsg) throw new Error(blockedMsg)
+    toast(`Solicitud enviada solo a las barras con stock: ${notifiedNames.join(', ')}`)
     rerender()
-  }, 'Enviar solicitud')
+  }, 'Consultar stock y pedir')
 }
 
 function openTransferActionChooser(view, rerender) {

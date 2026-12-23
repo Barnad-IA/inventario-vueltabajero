@@ -667,6 +667,24 @@ export function computeSummary(state, shift, includeCost = true) {
   }
 }
 
+/* Consulta stock real en vivo de una barra para un producto */
+export function getLiveBarQty(raw, siteId, productId) {
+  const openShift = raw.shifts.find(sh => sh.location === siteId && sh.status === 'open')
+  if (openShift) {
+    const line = openShift.lines[productId]
+    if (line && line.final != null) return Math.max(0, Number(line.final))
+    if (line && line.initial != null) return Math.max(0, Number(line.initial))
+  }
+  return Math.max(0, Number(raw.stock?.[siteId]?.[productId]?.qty || 0))
+}
+
+/* Devuelve únicamente las otras barras que tienen stock >= qty para atender la solicitud */
+export function findEligibleBarsForRequest(raw, requesterSiteId, productId, qty) {
+  return SITES
+    .map(s => s.id)
+    .filter(id => id !== requesterSiteId && getLiveBarQty(raw, id, productId) >= qty)
+}
+
 export function getScopedView(role, activeUserId = null) {
   const raw = loadRawState()
   const me = activeUserId
@@ -695,8 +713,16 @@ export function getScopedView(role, activeUserId = null) {
   const moves = isBar
     ? raw.moves.filter(m => allowedLocs.includes(m.location))
     : raw.moves
+  const myBarId = isBar ? allowedLocs[0] : null
   const transfers = isBar
-    ? raw.transfers.filter(t => t.status === 'requested' || allowedLocs.includes(t.to) || allowedLocs.includes(t.from))
+    ? raw.transfers.filter(t => {
+        if (allowedLocs.includes(t.to) || allowedLocs.includes(t.from)) return true
+        if (t.status === 'requested' && myBarId) {
+          const inList = !Array.isArray(t.eligibleFrom) || t.eligibleFrom.includes(myBarId)
+          return inList && getLiveBarQty(raw, myBarId, t.product) >= Number(t.qty || 1)
+        }
+        return false
+      })
     : raw.transfers
   const deliveries = isBar
     ? (raw.deliveries || []).filter(d => allowedLocs.includes(d.location))
