@@ -8,6 +8,7 @@
    ===================================================================== */
 
 import { INV_CONFIG } from './supabase-config.js'
+import { getValidAccessToken } from './auth.js'
 
 const BOGOTA_OFFSET_MS = 5 * 3600 * 1000
 export const todayBogota = () => new Date(Date.now() - BOGOTA_OFFSET_MS).toISOString().slice(0, 10)
@@ -431,9 +432,11 @@ export function loadRawState() {
 async function supaRpc(fn, body = {}) {
   const { url, anonKey } = INV_CONFIG.supabase
   if (INV_CONFIG.mode !== 'supabase' || !url || !anonKey) return null
+  const token = await getValidAccessToken()
+  if (!token) return null
   const r = await fetch(`${url}/rest/v1/rpc/${fn}`, {
     method: 'POST',
-    headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'Content-Type': 'application/json' },
+    headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   })
   if (!r.ok) return null

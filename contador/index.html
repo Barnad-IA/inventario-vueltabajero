@@ -9,11 +9,12 @@
   <link rel="stylesheet" href="../shared/base.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div class="empty" style="margin:20vh auto;max-width:420px">Verificando sesión…</div></div>
   <dialog id="dialog"></dialog>
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module">
+    import { requireAuth, logout } from '../shared/auth.js'
     import { getScopedView, syncFromSupabase, ROLES } from '../shared/store.js'
     import { renderTopbar } from '../shared/ui.js'
     import {
@@ -24,58 +25,62 @@
       renderBoardView, bindBoardEvents
     } from '../shared/views.js'
 
-    const uiState = { tab: location.hash.slice(1) || 'costos', period: 'closed', filterCat: 'all-cat', location: null, shiftId: null }
+    const profile = await requireAuth('accountant')
+    if (profile) {
+      const uiState = { tab: location.hash.slice(1) || 'costos', period: 'closed', filterCat: 'all-cat', location: null, shiftId: null }
 
-    function render() {
-      const view = getScopedView('accountant')
-      const tabs = [
-        { id: 'costos', label: 'Utilidad y Costos', icon: 'chart-no-axes-combined' },
-        { id: 'catalogo', label: 'Catálogo', icon: 'boxes' },
-        { id: 'caja', label: 'Caja y Conciliación', icon: 'wallet' },
-        { id: 'informes', label: 'Informes y CSV', icon: 'file-spreadsheet' },
-        { id: 'panel', label: 'Tablero Sedes', icon: 'layout-dashboard' }
-      ]
-      if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'costos'
+      function render() {
+        const view = getScopedView('accountant')
+        const tabs = [
+          { id: 'costos', label: 'Utilidad y Costos', icon: 'chart-no-axes-combined' },
+          { id: 'catalogo', label: 'Catálogo', icon: 'boxes' },
+          { id: 'caja', label: 'Caja y Conciliación', icon: 'wallet' },
+          { id: 'informes', label: 'Informes y CSV', icon: 'file-spreadsheet' },
+          { id: 'panel', label: 'Tablero Sedes', icon: 'layout-dashboard' }
+        ]
+        if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'costos'
 
-      const ctx = { view, uiState, canOperate: false, rerender: render }
-      const content = {
-        costos: () => renderAccountingView(ctx),
-        catalogo: () => renderCatalogView(ctx),
-        caja: () => renderCashView(ctx),
-        informes: () => renderReportsView(ctx),
-        panel: () => renderBoardView(ctx)
-      }[uiState.tab]()
+        const ctx = { view, uiState, canOperate: false, rerender: render }
+        const content = {
+          costos: () => renderAccountingView(ctx),
+          catalogo: () => renderCatalogView(ctx),
+          caja: () => renderCashView(ctx),
+          informes: () => renderReportsView(ctx),
+          panel: () => renderBoardView(ctx)
+        }[uiState.tab]()
 
-      document.getElementById('app').innerHTML =
-        renderTopbar({
-          roleLabel: 'Contador',
-          userName: view.me.name,
-          roleColor: ROLES.accountant.color,
-          tabs,
-          activeTab: uiState.tab
-        }) + `<main class="shell">${content}</main>`
+        document.getElementById('app').innerHTML =
+          renderTopbar({
+            roleLabel: 'Contador',
+            userName: profile.full_name || view.me.name,
+            roleColor: ROLES.accountant.color,
+            tabs,
+            activeTab: uiState.tab
+          }) + `<main class="shell">${content}</main>`
 
-      document.querySelectorAll('[data-tab]').forEach(btn => {
-        btn.onclick = () => {
-          uiState.tab = btn.dataset.tab
-          history.replaceState(null, '', '#' + uiState.tab)
-          render()
+        document.querySelector('[data-logout-btn]').onclick = () => logout('../index.html')
+        document.querySelectorAll('[data-tab]').forEach(btn => {
+          btn.onclick = () => {
+            uiState.tab = btn.dataset.tab
+            history.replaceState(null, '', '#' + uiState.tab)
+            render()
+          }
+        })
+
+        const binders = {
+          costos: bindAccountingEvents,
+          catalogo: bindCatalogEvents,
+          caja: bindCashEvents,
+          informes: bindReportsEvents,
+          panel: bindBoardEvents
         }
-      })
-
-      const binders = {
-        costos: bindAccountingEvents,
-        catalogo: bindCatalogEvents,
-        caja: bindCashEvents,
-        informes: bindReportsEvents,
-        panel: bindBoardEvents
+        binders[uiState.tab]?.(ctx)
       }
-      binders[uiState.tab]?.(ctx)
-    }
 
-    render()
-    syncFromSupabase(render)
-    setInterval(() => { if (!document.getElementById('dialog')?.open) syncFromSupabase(render) }, 15000)
+      render()
+      syncFromSupabase(render)
+      setInterval(() => { if (!document.getElementById('dialog')?.open) syncFromSupabase(render) }, 15000)
+    }
   </script>
 </body>
 </html>

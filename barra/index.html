@@ -9,13 +9,14 @@
   <link rel="stylesheet" href="../shared/base.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div class="empty" style="margin:20vh auto;max-width:420px">Verificando sesión…</div></div>
   <dialog id="dialog"></dialog>
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module">
-    import { getScopedView, loadRawState, syncFromSupabase, ROLES, SITES } from '../shared/store.js'
-    import { esc, renderTopbar } from '../shared/ui.js'
+    import { requireAuth, logout } from '../shared/auth.js'
+    import { getScopedView, loadRawState, syncFromSupabase, ROLES } from '../shared/store.js'
+    import { renderTopbar } from '../shared/ui.js'
     import {
       renderBoardView, bindBoardEvents,
       renderSheetView, bindSheetEvents,
@@ -23,89 +24,73 @@
       renderCashView, bindCashEvents
     } from '../shared/views.js'
 
-    const rawUsers = loadRawState().users.filter(u => u.role === 'bar')
-    const uiState = {
-      tab: location.hash.slice(1) || 'mi-barra',
-      barUserId: rawUsers[0]?.id || 'u-maria',
-      period: 'open',
-      filterCat: 'all-cat',
-      location: null,
-      shiftId: null
-    }
+    const profile = await requireAuth('bar')
+    if (profile) {
+      // Asociar al usuario de barra asignado a su sede exacta (sin acceso a otras sedes)
+      const matchedUser = loadRawState().users.find(u => u.role === 'bar' && u.locations.includes(profile.site_id))
+      const barUserId = matchedUser?.id || 'u-maria'
 
-    function render() {
-      const view = getScopedView('bar', uiState.barUserId)
-      const site = view.sites[0]
-      const pendingDeliveries = (view.deliveries || []).filter(d => d.status === 'pending').length
-      const pendingTransfers = view.transfers.filter(t => t.status === 'transit').length
-      const tabs = [
-        { id: 'mi-barra', label: 'Mi Barra', icon: 'layout-dashboard', badge: pendingDeliveries },
-        { id: 'hoja', label: 'Hoja de Cierre', icon: 'clipboard-list' },
-        { id: 'traslados', label: 'Traslados', icon: 'arrow-left-right', badge: pendingTransfers },
-        { id: 'caja', label: 'Mi Caja y Cierre', icon: 'wallet' }
-      ]
-      if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'mi-barra'
-
-      const switcher = `
-        <div class="panel between" style="padding:12px 16px;margin-bottom:18px">
-          <div class="small">
-            <strong>Vista previa por jefe de barra:</strong>
-            <span class="muted">Cada jefe solo ve su sede asignada y no tiene acceso a costos internos ni informes globales.</span>
-          </div>
-          <div class="bar-pills">
-            ${rawUsers.map(u => {
-              const s = SITES.find(x => x.id === u.locations[0])
-              return `<button type="button" class="bar-pill ${u.id === uiState.barUserId ? 'active' : ''}" style="--pill-color:${s?.color || '#22c55e'}" data-bar-user="${esc(u.id)}">${esc(u.name)} · ${esc(s?.name || '')}</button>`
-            }).join('')}
-          </div>
-        </div>`
-
-      const ctx = { view, uiState, canOperate: true, rerender: render }
-      const content = {
-        'mi-barra': () => renderBoardView(ctx),
-        hoja: () => renderSheetView(ctx),
-        traslados: () => renderTransfersView(ctx),
-        caja: () => renderCashView(ctx)
-      }[uiState.tab]()
-
-      document.getElementById('app').innerHTML =
-        renderTopbar({
-          roleLabel: `Barra · ${site?.name || ''}`,
-          userName: view.me.name,
-          roleColor: site?.color || ROLES.bar.color,
-          tabs,
-          activeTab: uiState.tab
-        }) + `<main class="shell">${switcher}${content}</main>`
-
-      document.querySelectorAll('[data-tab]').forEach(btn => {
-        btn.onclick = () => {
-          uiState.tab = btn.dataset.tab
-          history.replaceState(null, '', '#' + uiState.tab)
-          render()
-        }
-      })
-
-      document.querySelectorAll('[data-bar-user]').forEach(btn => {
-        btn.onclick = () => {
-          uiState.barUserId = btn.dataset.barUser
-          uiState.location = null
-          uiState.shiftId = null
-          render()
-        }
-      })
-
-      const binders = {
-        'mi-barra': bindBoardEvents,
-        hoja: bindSheetEvents,
-        traslados: bindTransfersEvents,
-        caja: bindCashEvents
+      const uiState = {
+        tab: location.hash.slice(1) || 'mi-barra',
+        barUserId,
+        period: 'open',
+        filterCat: 'all-cat',
+        location: profile.site_id,
+        shiftId: null
       }
-      binders[uiState.tab]?.(ctx)
-    }
 
-    render()
-    syncFromSupabase(render)
-    setInterval(() => { if (!document.getElementById('dialog')?.open) syncFromSupabase(render) }, 15000)
+      function render() {
+        const view = getScopedView('bar', uiState.barUserId)
+        const site = view.sites[0]
+        const pendingDeliveries = (view.deliveries || []).filter(d => d.status === 'pending').length
+        const pendingTransfers = view.transfers.filter(t => t.status === 'transit' || (t.status === 'requested' && t.to !== site?.id)).length
+        const tabs = [
+          { id: 'mi-barra', label: 'Mi Barra', icon: 'layout-dashboard', badge: pendingDeliveries },
+          { id: 'hoja', label: 'Hoja de Cierre', icon: 'clipboard-list' },
+          { id: 'traslados', label: 'Traslados', icon: 'arrow-left-right', badge: pendingTransfers },
+          { id: 'caja', label: 'Mi Caja y Cierre', icon: 'wallet' }
+        ]
+        if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'mi-barra'
+
+        const ctx = { view, uiState, canOperate: true, rerender: render }
+        const content = {
+          'mi-barra': () => renderBoardView(ctx),
+          hoja: () => renderSheetView(ctx),
+          traslados: () => renderTransfersView(ctx),
+          caja: () => renderCashView(ctx)
+        }[uiState.tab]()
+
+        document.getElementById('app').innerHTML =
+          renderTopbar({
+            roleLabel: `Barra · ${site?.name || ''}`,
+            userName: profile.full_name || view.me.name,
+            roleColor: site?.color || ROLES.bar.color,
+            tabs,
+            activeTab: uiState.tab
+          }) + `<main class="shell">${content}</main>`
+
+        document.querySelector('[data-logout-btn]').onclick = () => logout('../index.html')
+        document.querySelectorAll('[data-tab]').forEach(btn => {
+          btn.onclick = () => {
+            uiState.tab = btn.dataset.tab
+            history.replaceState(null, '', '#' + uiState.tab)
+            render()
+          }
+        })
+
+        const binders = {
+          'mi-barra': bindBoardEvents,
+          hoja: bindSheetEvents,
+          traslados: bindTransfersEvents,
+          caja: bindCashEvents
+        }
+        binders[uiState.tab]?.(ctx)
+      }
+
+      render()
+      syncFromSupabase(render)
+      setInterval(() => { if (!document.getElementById('dialog')?.open) syncFromSupabase(render) }, 15000)
+    }
   </script>
 </body>
 </html>

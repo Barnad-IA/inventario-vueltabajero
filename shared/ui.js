@@ -120,11 +120,11 @@ export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, 
         </nav>
         <div class="row" style="gap:8px;flex-wrap:nowrap">
           ${extraRight}
-          <a class="btn sm ghost" href="../index.html" title="Cambiar de perfil">${icon('users', 15)} Perfiles</a>
           <span class="profile-chip" title="${esc(userName)}">
             <span class="avatar">${esc(initial)}</span>
             <span>${esc(userName.split(' ')[0])}</span>
           </span>
+          <button type="button" class="btn sm ghost" data-logout-btn title="Cerrar sesión">${icon('log-out', 15)} Salir</button>
         </div>
       </div>
     </header>`

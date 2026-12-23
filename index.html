@@ -4,154 +4,116 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090c14">
-  <title>Inventario · Grupo Vueltabajero</title>
+  <title>Iniciar sesión · Inventario Grupo Vueltabajero</title>
   <link rel="icon" href="./assets/logos/01_las_delicias_vueltabajero.png">
   <link rel="stylesheet" href="./shared/base.css">
+  <style>
+    .login-wrap { max-width: 460px; margin: clamp(28px, 6vh, 64px) auto; }
+    .login-card { padding: 28px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+    .demo-accounts { margin-top: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 12px 14px; }
+    .demo-accounts summary { cursor: pointer; font-weight: 700; font-size: .83rem; color: var(--muted); }
+    .demo-acc-list { display: grid; gap: 6px; margin-top: 10px; }
+    .demo-acc-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.02); font-size: .8rem; width: 100%; }
+    .demo-acc-btn:hover { border-color: var(--accent); background: rgba(255,211,26,.08); }
+  </style>
 </head>
 <body>
-  <header class="topbar-wrap">
-    <div class="shell topbar">
-      <a class="brand" href="./index.html">
-        <span class="brand-mark">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="./assets/icons.svg#boxes"></use></svg>
-        </span>
-        <span class="wordmark"><small>Grupo</small>Vueltabajero</span>
-      </a>
-      <div class="row">
-        <span class="tag ok">Conectado a Supabase · En vivo</span>
-        <button type="button" class="btn sm ghost" id="btn-reset-demo">Reiniciar datos demo</button>
-      </div>
-    </div>
-  </header>
-
   <main class="shell">
-    <section class="portal-hero">
-      <div class="eyebrow">Sistema de Inventario y Cuadre · 4 Discotecas</div>
-      <h1>Selecciona un perfil para visualizar su página</h1>
-      <p>Cada rol tiene su propia ruta independiente, diseñada con la misma arquitectura estática de <strong>vueltabajero.co</strong> y preparada para conectarse a Supabase.</p>
-      <div class="venue-strip" aria-label="Sedes del Grupo Vueltabajero">
-        <img src="./assets/logos/01_las_delicias_vueltabajero.png" alt="Las Delicias" title="Vueltabajero Las Delicias">
-        <img src="./assets/logos/02_el_centro_vueltabajero.png" alt="El Centro" title="Vueltabajero El Centro">
-        <img src="./assets/logos/03_mi_hermano_y_yo_blanco.png" alt="Mi Hermano y Yo" title="Mi Hermano y Yo">
-        <img src="./assets/logos/04_el_patiecito_retro.png" alt="El Patiecito Retro" title="El Patiecito Retro">
+    <div class="login-wrap stack">
+      <div class="stack" style="text-align:center;align-items:center;gap:10px">
+        <div class="row" style="justify-content:center;gap:10px">
+          <span class="brand-mark">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="./assets/icons.svg#boxes"></use></svg>
+          </span>
+          <span class="wordmark" style="font-size:1.3rem"><small>Grupo</small>Vueltabajero</span>
+        </div>
+        <div class="venue-strip" style="margin-top:6px;gap:16px">
+          <img src="./assets/logos/01_las_delicias_vueltabajero.png" alt="Las Delicias" style="height:36px">
+          <img src="./assets/logos/02_el_centro_vueltabajero.png" alt="El Centro" style="height:36px">
+          <img src="./assets/logos/03_mi_hermano_y_yo_blanco.png" alt="Mi Hermano y Yo" style="height:36px">
+          <img src="./assets/logos/04_el_patiecito_retro.png" alt="El Patiecito Retro" style="height:36px">
+        </div>
       </div>
-    </section>
 
-    <section class="profile-grid" aria-label="Perfiles disponibles">
-      <!-- 1. ADMINISTRADOR -->
-      <a class="profile-card" href="./admin/index.html" style="--card-accent:#ffd31a">
-        <div class="profile-card-head">
-          <div class="profile-icon">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#settings"></use></svg>
-          </div>
-          <div>
-            <h2>Administrador</h2>
-            <div class="who">José · Control operativo total</div>
-          </div>
-        </div>
-        <ul class="perm-list">
-          <li><strong class="ok">✓</strong> Tablero en vivo con botón <strong>+</strong> para entregar inventario inicial</li>
-          <li><strong class="ok">✓</strong> Revisión de Hojas de Cierre y notificaciones de traslados</li>
-          <li><strong class="ok">✓</strong> Control de caja, remesas e informes de las 4 sedes</li>
-          <li><strong class="ok">✓</strong> Catálogo (3 categorías), precios, costos, umbrales y cuentas</li>
-        </ul>
-        <div class="profile-card-foot">
-          <span class="route-code">/inventario/admin/</span>
-          <span class="btn sm primary" style="--role-color:#ffd31a">Abrir perfil →</span>
-        </div>
-      </a>
-
-      <!-- 2. PROPIETARIA -->
-      <a class="profile-card" href="./propietaria/index.html" style="--card-accent:#e6157e">
-        <div class="profile-card-head">
-          <div class="profile-icon">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#wallet"></use></svg>
-          </div>
-          <div>
-            <h2>Propietaria</h2>
-            <div class="who">Dayana Torres · Dirección y banco</div>
-          </div>
-        </div>
-        <ul class="perm-list">
-          <li><strong class="ok">✓</strong> Resumen ejecutivo de ventas y utilidades del grupo</li>
-          <li><strong class="ok">✓</strong> Confirmación bancaria de remesas en 1 clic</li>
-          <li><strong class="ok">✓</strong> Revisión de descuentos, diferencias e informes</li>
-          <li class="no"><span>—</span> Vista gerencial sin ruido operativo de configuración</li>
-        </ul>
-        <div class="profile-card-foot">
-          <span class="route-code">/inventario/propietaria/</span>
-          <span class="btn sm primary" style="--role-color:#e6157e;color:#fff">Abrir perfil →</span>
-        </div>
-      </a>
-
-      <!-- 3. CONTADOR -->
-      <a class="profile-card" href="./contador/index.html" style="--card-accent:#38bdf8">
-        <div class="profile-card-head">
-          <div class="profile-icon">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#chart-no-axes-combined"></use></svg>
-          </div>
-          <div>
-            <h2>Contador</h2>
-            <div class="who">David · Costos, márgenes y auditoría</div>
-          </div>
-        </div>
-        <ul class="perm-list">
-          <li><strong class="ok">✓</strong> Costos internos, utilidad bruta y margen % por sede</li>
-          <li><strong class="ok">✓</strong> Valorización de inventario (depósito, bodegas y barras)</li>
-          <li><strong class="ok">✓</strong> Conciliación de datáfono, transferencias, nómina y cartera</li>
-          <li><strong class="ok">✓</strong> Exportación contable a CSV y trazabilidad</li>
-        </ul>
-        <div class="profile-card-foot">
-          <span class="route-code">/inventario/contador/</span>
-          <span class="btn sm primary" style="--role-color:#38bdf8">Abrir perfil →</span>
-        </div>
-      </a>
-
-      <!-- 4. JEFE DE BARRA -->
-      <a class="profile-card" href="./barra/index.html" style="--card-accent:#22c55e">
-        <div class="profile-card-head">
-          <div class="profile-icon">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="./assets/icons.svg#clipboard-list"></use></svg>
-          </div>
-          <div>
-            <h2>Jefe de Barra</h2>
-            <div class="who">María · Carlos · Andrea · Luis</div>
-          </div>
-        </div>
-        <ul class="perm-list">
-          <li><strong class="ok">✓</strong> Vista enfocada únicamente en su sede/barra asignada</li>
-          <li><strong class="ok">✓</strong> Verificación <strong>✓ / ✕</strong> de entregas de inventario inicial de José</li>
-          <li><strong class="ok">✓</strong> Hoja de Cierre (vie/sáb/dom) y traslados directos entre barras</li>
-          <li class="no"><span>✕</span> Sin acceso a costos internos ni datos de otras sedes</li>
-        </ul>
-        <div class="profile-card-foot">
-          <span class="route-code">/inventario/barra/</span>
-          <span class="btn sm primary" style="--role-color:#22c55e">Abrir perfil →</span>
-        </div>
-      </a>
-    </section>
-
-    <section class="panel" style="margin-top:26px">
-      <div class="between">
+      <section class="login-card stack">
         <div>
-          <h3>Datos compartidos entre las 4 páginas</h3>
-          <p class="small muted">Cualquier cambio que hagas en un perfil (por ejemplo, declarar una remesa desde <strong>Jefe de Barra</strong> o solicitar un traslado) aparece inmediatamente al abrir <strong>Propietaria</strong>, <strong>Administrador</strong> o <strong>Contador</strong>.</p>
+          <span class="tag ok" style="margin-bottom:8px">Supabase Auth · Activo</span>
+          <h1 style="font-size:1.55rem">Ingreso al Inventario</h1>
+          <p class="small muted" style="margin-top:4px">Entra con tu correo y contraseña. El sistema te llevará automáticamente al panel de tu perfil y sede.</p>
         </div>
-        <span class="tag ok" id="live-status">Sincronizado con Supabase</span>
-      </div>
-    </section>
+
+        <form id="login-form" class="stack" style="gap:14px">
+          <label class="field">Correo electrónico
+            <input id="email" name="email" type="email" autocomplete="username" placeholder="usuario@vueltabajero.co" required>
+          </label>
+          <label class="field">Contraseña
+            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="••••••••••••" required>
+          </label>
+          <div id="login-err" class="notice bad" hidden></div>
+          <button type="submit" class="btn primary" id="btn-submit" style="width:100%;min-height:46px;font-size:.95rem">Iniciar sesión →</button>
+        </form>
+
+        <details class="demo-accounts">
+          <summary>Cuentas de prueba habilitadas (clic para rellenar)</summary>
+          <div class="demo-acc-list">
+            <button type="button" class="demo-acc-btn" data-fill="jose@vueltabajero.co"><span><strong>José</strong> · Administrador</span><code>jose@vueltabajero.co</code></button>
+            <button type="button" class="demo-acc-btn" data-fill="dayana@vueltabajero.co"><span><strong>Dayana</strong> · Propietaria</span><code>dayana@vueltabajero.co</code></button>
+            <button type="button" class="demo-acc-btn" data-fill="david@vueltabajero.co"><span><strong>David</strong> · Contador</span><code>david@vueltabajero.co</code></button>
+            <button type="button" class="demo-acc-btn" data-fill="maria@vueltabajero.co"><span><strong>María</strong> · Barra Las Delicias</span><code>maria@vueltabajero.co</code></button>
+            <button type="button" class="demo-acc-btn" data-fill="carlos@vueltabajero.co"><span><strong>Carlos</strong> · Barra El Centro</span><code>carlos@vueltabajero.co</code></button>
+            <button type="button" class="demo-acc-btn" data-fill="andrea@vueltabajero.co"><span><strong>Andrea</strong> · Mi Hermano y Yo</span><code>andrea@vueltabajero.co</code></button>
+            <button type="button" class="demo-acc-btn" data-fill="luis@vueltabajero.co"><span><strong>Luis</strong> · El Patiecito Retro</span><code>luis@vueltabajero.co</code></button>
+          </div>
+          <div class="small muted" style="margin-top:8px">Clave temporal de prueba: <code>Vueltabajero2026!</code></div>
+        </details>
+      </section>
+    </div>
   </main>
 
   <div id="toast" hidden></div>
   <script type="module">
-    import { resetDemoState, loadRawState, syncFromSupabase } from './shared/store.js'
-    import { toast } from './shared/ui.js'
+    import { loginWithPassword, getValidAccessToken, fetchMyProfile, ROLE_ROUTES } from './shared/auth.js'
 
-    loadRawState()
-    syncFromSupabase()
-    document.getElementById('btn-reset-demo').onclick = () => {
-      resetDemoState()
-      toast('Datos de demostración reiniciados en las 4 sedes (sincronizando con Supabase)')
+    // Si ya tiene sesión vigente, redirigir automáticamente a su perfil
+    async function checkExisting() {
+      const token = await getValidAccessToken()
+      if (!token) return
+      const profile = await fetchMyProfile(token)
+      if (profile && ROLE_ROUTES[profile.role]) {
+        window.location.replace(`./${ROLE_ROUTES[profile.role]}index.html`)
+      }
+    }
+    checkExisting()
+
+    const emailEl = document.getElementById('email')
+    const passEl = document.getElementById('password')
+    const errEl = document.getElementById('login-err')
+    const btn = document.getElementById('btn-submit')
+
+    document.querySelectorAll('[data-fill]').forEach(b => {
+      b.onclick = () => {
+        emailEl.value = b.dataset.fill
+        passEl.value = 'Vueltabajero2026!'
+        errEl.hidden = true
+      }
+    })
+
+    document.getElementById('login-form').onsubmit = async e => {
+      e.preventDefault()
+      errEl.hidden = true
+      btn.disabled = true
+      btn.textContent = 'Verificando…'
+      try {
+        const { profile } = await loginWithPassword(emailEl.value, passEl.value)
+        const route = ROLE_ROUTES[profile.role]
+        if (!route) throw new Error('Perfil sin ruta asignada.')
+        window.location.replace(`./${route}index.html`)
+      } catch (err) {
+        errEl.textContent = err.message || 'No se pudo iniciar sesión.'
+        errEl.hidden = false
+        btn.disabled = false
+        btn.textContent = 'Iniciar sesión →'
+      }
     }
   </script>
 </body>

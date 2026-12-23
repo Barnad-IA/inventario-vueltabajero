@@ -1,0 +1,159 @@
+/* =====================================================================
+   Autenticación y Storage — Supabase Auth (Grupo Vueltabajero)
+   ===================================================================== */
+
+import { INV_CONFIG } from './supabase-config.js'
+
+const SES_KEY = 'vb_inv_auth_session'
+const PROF_KEY = 'vb_inv_auth_profile'
+
+export const ROLE_ROUTES = {
+  admin: 'admin/',
+  owner: 'propietaria/',
+  accountant: 'contador/',
+  bar: 'barra/'
+}
+
+export function getStoredSession() {
+  try { return JSON.parse(localStorage.getItem(SES_KEY)) } catch { return null }
+}
+
+export function getStoredProfile() {
+  try { return JSON.parse(localStorage.getItem(PROF_KEY)) } catch { return null }
+}
+
+function saveSession(s) {
+  if (!s) {
+    localStorage.removeItem(SES_KEY)
+    localStorage.removeItem(PROF_KEY)
+    return
+  }
+  localStorage.setItem(SES_KEY, JSON.stringify({
+    access_token: s.access_token,
+    refresh_token: s.refresh_token,
+    expires_at: s.expires_at || Math.floor(Date.now() / 1000) + (s.expires_in || 3600),
+    user: s.user ? { id: s.user.id, email: s.user.email } : null
+  }))
+}
+
+async function authFetch(path, body, token = null) {
+  const { url, anonKey } = INV_CONFIG.supabase
+  const r = await fetch(`${url}/auth/v1/${path}`, {
+    method: 'POST',
+    headers: {
+      apikey: anonKey,
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify(body)
+  })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) {
+    const code = j.error_code || j.error || ''
+    if (code === 'invalid_credentials') throw new Error('Correo o contraseña incorrectos.')
+    if (code === 'over_request_rate_limit') throw new Error('Demasiados intentos. Espera un minuto.')
+    throw new Error(j.msg || j.error_description || j.message || 'No se pudo iniciar sesión.')
+  }
+  return j
+}
+
+export async function getValidAccessToken() {
+  let s = getStoredSession()
+  if (!s?.access_token) return null
+  if (s.expires_at - 60 < Date.now() / 1000) {
+    if (!s.refresh_token) { saveSession(null); return null }
+    try {
+      const refreshed = await authFetch('token?grant_type=refresh_token', { refresh_token: s.refresh_token })
+      saveSession(refreshed)
+      s = getStoredSession()
+    } catch {
+      saveSession(null)
+      return null
+    }
+  }
+  return s?.access_token || null
+}
+
+export async function fetchMyProfile(token) {
+  const { url, anonKey } = INV_CONFIG.supabase
+  const r = await fetch(`${url}/rest/v1/rpc/get_my_profile`, {
+    method: 'POST',
+    headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: '{}'
+  })
+  if (!r.ok) return null
+  const prof = await r.json().catch(() => null)
+  if (prof) localStorage.setItem(PROF_KEY, JSON.stringify(prof))
+  return prof
+}
+
+export async function loginWithPassword(email, password) {
+  const cleanEmail = String(email || '').trim().toLowerCase()
+  if (!cleanEmail || !password) throw new Error('Ingresa tu correo y contraseña.')
+  const session = await authFetch('token?grant_type=password', { email: cleanEmail, password })
+  saveSession(session)
+  const profile = await fetchMyProfile(session.access_token)
+  if (!profile) {
+    saveSession(null)
+    throw new Error('Tu cuenta no tiene un perfil activo asignado. Habla con el administrador.')
+  }
+  return { session, profile }
+}
+
+export async function logout(redirectTo = '../index.html') {
+  const s = getStoredSession()
+  saveSession(null)
+  if (s?.access_token) {
+    authFetch('logout', {}, s.access_token).catch(() => {})
+  }
+  window.location.replace(redirectTo)
+}
+
+export async function requireAuth(expectedRole) {
+  const token = await getValidAccessToken()
+  if (!token) {
+    window.location.replace('../index.html')
+    return null
+  }
+  const profile = await fetchMyProfile(token) || getStoredProfile()
+  if (!profile || !profile.active) {
+    saveSession(null)
+    window.location.replace('../index.html')
+    return null
+  }
+  if (expectedRole && profile.role !== expectedRole) {
+    const target = ROLE_ROUTES[profile.role] || ''
+    window.location.replace(`../${target}index.html`)
+    return null
+  }
+  return profile
+}
+
+export async function uploadProofToStorage(file, siteId) {
+  const token = await getValidAccessToken()
+  const { url, anonKey } = INV_CONFIG.supabase
+  if (!token || !url) return null
+  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
+  const path = `${siteId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`
+  const up = await fetch(`${url}/storage/v1/object/comprobantes/${path}`, {
+    method: 'POST',
+    headers: {
+      apikey: anonKey,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': file.type || 'image/jpeg',
+      'x-upsert': 'false'
+    },
+    body: file
+  })
+  if (!up.ok) return null
+
+  // Crear URL firmada (válida 30 días para revisión contable y de Dayana)
+  const sign = await fetch(`${url}/storage/v1/object/sign/comprobantes/${path}`, {
+    method: 'POST',
+    headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expiresIn: 2592000 })
+  })
+  if (!sign.ok) return null
+  const j = await sign.json().catch(() => null)
+  return j?.signedURL ? `${url}/storage/v1${j.signedURL}` : null
+}

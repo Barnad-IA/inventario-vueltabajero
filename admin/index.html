@@ -9,11 +9,12 @@
   <link rel="stylesheet" href="../shared/base.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div class="empty" style="margin:20vh auto;max-width:420px">Verificando sesión…</div></div>
   <dialog id="dialog"></dialog>
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module">
+    import { requireAuth, logout } from '../shared/auth.js'
     import { getScopedView, syncFromSupabase, ROLES } from '../shared/store.js'
     import { renderTopbar } from '../shared/ui.js'
     import {
@@ -25,62 +26,66 @@
       renderSettingsView, bindSettingsEvents
     } from '../shared/views.js'
 
-    const uiState = { tab: location.hash.slice(1) || 'panel', period: 'open', filterCat: 'all-cat', location: null, shiftId: null }
+    const profile = await requireAuth('admin')
+    if (profile) {
+      const uiState = { tab: location.hash.slice(1) || 'panel', period: 'open', filterCat: 'all-cat', location: null, shiftId: null }
 
-    function render() {
-      const view = getScopedView('admin')
-      const pendingTransfers = view.transfers.filter(t => t.status === 'transit').length
-      const tabs = [
-        { id: 'panel', label: 'Panel 4 Sedes', icon: 'layout-dashboard' },
-        { id: 'barra', label: 'Revisión de Cierres', icon: 'clipboard-list' },
-        { id: 'traslados', label: 'Traslados', icon: 'arrow-left-right', badge: pendingTransfers },
-        { id: 'caja', label: 'Caja', icon: 'wallet' },
-        { id: 'informes', label: 'Informes', icon: 'chart-no-axes-combined' },
-        { id: 'ajustes', label: 'Configuración', icon: 'settings' }
-      ]
-      if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'panel'
+      function render() {
+        const view = getScopedView('admin')
+        const pendingTransfers = view.transfers.filter(t => t.status === 'transit').length
+        const tabs = [
+          { id: 'panel', label: 'Panel 4 Sedes', icon: 'layout-dashboard' },
+          { id: 'barra', label: 'Revisión de Cierres', icon: 'clipboard-list' },
+          { id: 'traslados', label: 'Traslados', icon: 'arrow-left-right', badge: pendingTransfers },
+          { id: 'caja', label: 'Caja', icon: 'wallet' },
+          { id: 'informes', label: 'Informes', icon: 'chart-no-axes-combined' },
+          { id: 'ajustes', label: 'Configuración', icon: 'settings' }
+        ]
+        if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'panel'
 
-      const ctx = { view, uiState, canOperate: true, rerender: render }
-      const content = {
-        panel: () => renderBoardView(ctx),
-        barra: () => renderSheetView(ctx),
-        traslados: () => renderTransfersView(ctx),
-        caja: () => renderCashView(ctx),
-        informes: () => renderReportsView(ctx),
-        ajustes: () => renderSettingsView(ctx)
-      }[uiState.tab]()
+        const ctx = { view, uiState, canOperate: true, rerender: render }
+        const content = {
+          panel: () => renderBoardView(ctx),
+          barra: () => renderSheetView(ctx),
+          traslados: () => renderTransfersView(ctx),
+          caja: () => renderCashView(ctx),
+          informes: () => renderReportsView(ctx),
+          ajustes: () => renderSettingsView(ctx)
+        }[uiState.tab]()
 
-      document.getElementById('app').innerHTML =
-        renderTopbar({
-          roleLabel: 'Administrador',
-          userName: view.me.name,
-          roleColor: ROLES.admin.color,
-          tabs,
-          activeTab: uiState.tab
-        }) + `<main class="shell">${content}</main>`
+        document.getElementById('app').innerHTML =
+          renderTopbar({
+            roleLabel: 'Administrador',
+            userName: profile.full_name || view.me.name,
+            roleColor: ROLES.admin.color,
+            tabs,
+            activeTab: uiState.tab
+          }) + `<main class="shell">${content}</main>`
 
-      document.querySelectorAll('[data-tab]').forEach(btn => {
-        btn.onclick = () => {
-          uiState.tab = btn.dataset.tab
-          history.replaceState(null, '', '#' + uiState.tab)
-          render()
+        document.querySelector('[data-logout-btn]').onclick = () => logout('../index.html')
+        document.querySelectorAll('[data-tab]').forEach(btn => {
+          btn.onclick = () => {
+            uiState.tab = btn.dataset.tab
+            history.replaceState(null, '', '#' + uiState.tab)
+            render()
+          }
+        })
+
+        const binders = {
+          panel: bindBoardEvents,
+          barra: bindSheetEvents,
+          traslados: bindTransfersEvents,
+          caja: bindCashEvents,
+          informes: bindReportsEvents,
+          ajustes: bindSettingsEvents
         }
-      })
-
-      const binders = {
-        panel: bindBoardEvents,
-        barra: bindSheetEvents,
-        traslados: bindTransfersEvents,
-        caja: bindCashEvents,
-        informes: bindReportsEvents,
-        ajustes: bindSettingsEvents
+        binders[uiState.tab]?.(ctx)
       }
-      binders[uiState.tab]?.(ctx)
-    }
 
-    render()
-    syncFromSupabase(render)
-    setInterval(() => { if (!document.getElementById('dialog')?.open) syncFromSupabase(render) }, 15000)
+      render()
+      syncFromSupabase(render)
+      setInterval(() => { if (!document.getElementById('dialog')?.open) syncFromSupabase(render) }, 15000)
+    }
   </script>
 </body>
 </html>

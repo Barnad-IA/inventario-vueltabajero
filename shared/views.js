@@ -10,6 +10,7 @@
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
 import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES } from './store.js'
+import { uploadProofToStorage } from './auth.js'
 
 const stockStatus = (val, min, warn) => {
   if (val == null) return 'unknown'
@@ -1897,7 +1898,10 @@ export function bindCashEvents(ctx) {
         const file = form.proof.files?.[0]
         if (!file) return toast('Debes adjuntar la imagen del comprobante de transferencia.', true)
         try {
-          const dataUrl = await readFileAsDataURL(file)
+          const submitBtn = form.querySelector('[type=submit]')
+          if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Subiendo comprobante…' }
+          const remoteUrl = await uploadProofToStorage(file, shift.location).catch(() => null)
+          const proofUrl = remoteUrl || await readFileAsDataURL(file)
           mutate((raw, { nowIso }) => {
             const sh = raw.shifts.find(x => x.id === shift.id)
             sh.cash.remittance = {
@@ -1905,13 +1909,13 @@ export function bindCashEvents(ctx) {
               declared: true,
               amount: parsed.value,
               reference: form.reference.value.trim(),
-              proofImage: dataUrl,
+              proofImage: proofUrl,
               declaredAt: nowIso(),
               declaredBy: view.me.id
             }
           })
           dlg.close()
-          toast('Remesa y comprobante enviados. Pendiente revisión de Dayana.')
+          toast(remoteUrl ? 'Remesa y comprobante subidos a Supabase. Pendiente revisión de Dayana.' : 'Remesa y comprobante enviados. Pendiente revisión de Dayana.')
           rerender()
         } catch (err) {
           toast(err.message, true)
