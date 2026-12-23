@@ -40,35 +40,7 @@
         </div>
       </div>
 
-      <!-- MODO PIN RÁPIDO DE 4 DÍGITOS (cuando ya inició sesión en este celular) -->
-      <section class="login-card stack" id="pin-view" hidden>
-        <div style="text-align:center">
-          <span class="tag ok">Acceso rápido con PIN</span>
-          <h1 style="font-size:1.45rem;margin-top:8px" id="pin-user-name">Hola</h1>
-          <p class="small muted">Digita tu PIN de 4 dígitos para entrar enseguida.</p>
-        </div>
-        <div class="pin-dots" id="pin-dots">
-          <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
-        </div>
-        <div id="pin-err" class="notice bad" style="text-align:center" hidden>PIN incorrecto. Intenta de nuevo.</div>
-        <div class="pin-grid" id="pin-grid">
-          <button type="button" class="pin-key" data-k="1">1</button>
-          <button type="button" class="pin-key" data-k="2">2</button>
-          <button type="button" class="pin-key" data-k="3">3</button>
-          <button type="button" class="pin-key" data-k="4">4</button>
-          <button type="button" class="pin-key" data-k="5">5</button>
-          <button type="button" class="pin-key" data-k="6">6</button>
-          <button type="button" class="pin-key" data-k="7">7</button>
-          <button type="button" class="pin-key" data-k="8">8</button>
-          <button type="button" class="pin-key" data-k="9">9</button>
-          <button type="button" class="pin-key muted-key" id="pin-switch">Otra cuenta</button>
-          <button type="button" class="pin-key" data-k="0">0</button>
-          <button type="button" class="pin-key muted-key" id="pin-del">⌫</button>
-        </div>
-      </section>
-
-      <!-- MODO CORREO Y CONTRASEÑA -->
-      <section class="login-card stack" id="email-view">
+      <section class="login-card stack">
         <div class="between">
           <div>
             <span class="tag ok" style="margin-bottom:8px">Supabase Auth · Activo</span>
@@ -76,9 +48,9 @@
           </div>
           <button type="button" class="btn sm" id="btn-install-login" data-install-pwa>Instalar App</button>
         </div>
-        <p class="small muted">Entra con tu correo y contraseña. Luego podrás activar tu <strong>PIN de 4 dígitos</strong> para entrar en 1 segundo.</p>
+        <p class="small muted">Entra con tu correo y contraseña (puedes guardar tu clave en Google / iPhone para entrar directo).</p>
 
-        <form id="login-form" class="stack" style="gap:14px">
+        <form id="login-form" class="stack" style="gap:14px" method="post" autocomplete="on">
           <label class="field">Correo electrónico
             <input id="email" name="email" type="email" autocomplete="username" placeholder="usuario@vueltabajero.co" required>
           </label>
@@ -108,71 +80,23 @@
 
   <div id="toast" hidden></div>
   <script type="module">
-    import {
-      loginWithPassword, getValidAccessToken, fetchMyProfile, getStoredProfile,
-      hasPinConfigured, verifyDevicePin, isPinLocked, logout, ROLE_ROUTES
-    } from './shared/auth.js'
-    import { initPWA, isStandalone, triggerInstallPWA, haptic } from './shared/notifications.js'
+    import { loginWithPassword, getValidAccessToken, fetchMyProfile, getStoredProfile, ROLE_ROUTES } from './shared/auth.js'
+    import { initPWA, isStandalone, triggerInstallPWA } from './shared/notifications.js'
 
     initPWA()
     const instBtn = document.getElementById('btn-install-login')
     if (isStandalone()) instBtn.hidden = true
     instBtn.onclick = () => triggerInstallPWA()
 
-    const pinView = document.getElementById('pin-view')
-    const emailView = document.getElementById('email-view')
-    const pinDots = [...document.querySelectorAll('#pin-dots .pin-dot')]
-    const pinErr = document.getElementById('pin-err')
-    let pinBuffer = ''
-    let activeProfile = null
-
-    function updateDots() {
-      pinDots.forEach((d, i) => d.classList.toggle('filled', i < pinBuffer.length))
-    }
-
     async function checkExisting() {
       const token = await getValidAccessToken()
       if (!token) return
       const profile = await fetchMyProfile(token) || getStoredProfile()
-      if (!profile || !ROLE_ROUTES[profile.role]) return
-      activeProfile = profile
-      if (hasPinConfigured() && isPinLocked()) {
-        document.getElementById('pin-user-name').textContent = `Hola, ${profile.full_name}`
-        emailView.hidden = true
-        pinView.hidden = false
-        return
+      if (profile && ROLE_ROUTES[profile.role]) {
+        window.location.replace(`./${ROLE_ROUTES[profile.role]}index.html`)
       }
-      window.location.replace(`./${ROLE_ROUTES[profile.role]}index.html`)
     }
     checkExisting()
-
-    document.querySelectorAll('#pin-grid [data-k]').forEach(btn => {
-      btn.onclick = async () => {
-        if (pinBuffer.length >= 4) return
-        haptic(20)
-        pinErr.hidden = true
-        pinBuffer += btn.dataset.k
-        updateDots()
-        if (pinBuffer.length === 4) {
-          const ok = await verifyDevicePin(pinBuffer)
-          if (ok && activeProfile) {
-            haptic([40, 30, 60])
-            window.location.replace(`./${ROLE_ROUTES[activeProfile.role]}index.html`)
-          } else {
-            haptic([120, 60, 120])
-            pinErr.hidden = false
-            pinBuffer = ''
-            updateDots()
-          }
-        }
-      }
-    })
-    document.getElementById('pin-del').onclick = () => {
-      haptic(15)
-      pinBuffer = pinBuffer.slice(0, -1)
-      updateDots()
-    }
-    document.getElementById('pin-switch').onclick = () => logout('./index.html')
 
     const emailEl = document.getElementById('email')
     const passEl = document.getElementById('password')

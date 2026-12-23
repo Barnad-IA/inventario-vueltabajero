@@ -347,18 +347,14 @@ function renderPendingDeliveriesBanner(view) {
   }
 
   return pending.map(del => {
-    const allMarked = del.items.every(it => it.check === 'ok' || it.check === 'diff')
+    const markedCount = del.items.filter(it => it.check === 'ok' || it.check === 'diff').length
+    const allMarked = markedCount === del.items.length
     return `
       <section class="panel verify-card stack">
-        <div class="between">
-          <div>
-            <span class="tag warn">Inventario inicial por verificar</span>
-            <h2 style="margin-top:6px">Tienes una entrega nueva de José</h2>
-            <p class="small muted">${esc(del.note)} · Enviado ${timeShort(del.sentAt)}</p>
-          </div>
-          <button type="button" class="btn primary" data-confirm-delivery="${esc(del.id)}" ${allMarked ? '' : 'disabled'}>
-            ${icon('check', 16)} Confirmar recepción
-          </button>
+        <div>
+          <span class="tag warn">Inventario inicial por verificar (${markedCount}/${del.items.length})</span>
+          <h2 style="margin-top:6px">Tienes una entrega nueva de José</h2>
+          <p class="small muted">${esc(del.note)} · Enviado ${timeShort(del.sentAt)}</p>
         </div>
 
         <div class="stack" style="gap:10px">
@@ -383,7 +379,13 @@ function renderPendingDeliveriesBanner(view) {
               </div>`
           }).join('')}
         </div>
-        ${!allMarked ? '<div class="small muted">Marca <strong>✓</strong> (coincide) o <strong>✕</strong> (diferencia) en cada producto para confirmar la entrega.</div>' : ''}
+
+        <div class="stack" style="gap:8px;padding-top:6px;border-top:1px solid var(--line)">
+          ${!allMarked ? `<div class="small muted">Marca <strong>✓</strong> (coincide) o <strong>✕</strong> (diferencia) en cada producto (${markedCount}/${del.items.length}) para habilitar el botón.</div>` : ''}
+          <button type="button" class="btn primary" style="width:100%;min-height:46px" data-confirm-delivery="${esc(del.id)}" ${allMarked ? '' : 'disabled'}>
+            ${icon('check', 17)} Confirmar recepción (${markedCount}/${del.items.length})
+          </button>
+        </div>
       </section>`
   }).join('')
 }
@@ -517,41 +519,67 @@ function openSendTransferModal(view, rerender) {
     const parsed = parseStrictQty(fd.get('qty'))
     if (!parsed.ok || parsed.value < 1) return toast('Ingresa una cantidad válida (número entero mayor a 0).', true)
     const prodId = String(fd.get('product'))
+    const prod = view.products.find(x => x.id === prodId)
+    const destObj = otherSites.find(s => s.id === chosenDest)
     const reason = String(fd.get('reason') || '').trim() || 'Traslado entre barras'
-    mutate((raw, { uid, nowIso }) => {
-      const trId = uid('tr')
-      raw.transfers.unshift({
-        id: trId,
-        product: prodId,
-        qty: parsed.value,
-        from: mySiteId,
-        to: chosenDest,
-        status: 'transit',
-        reason,
-        sentBy: view.me.id,
-        sentAt: nowIso(),
-        receivedBy: null,
-        receivedAt: null
-      })
-      const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
-      if (originShift) {
-        raw.moves.unshift({
-          id: uid('mv'),
-          location: mySiteId,
+
+    // Paso 2: confirmación explícita antes de enviar
+    const conf = modal('Confirmar envío de traslado', `
+      <div class="stack">
+        <div class="notice warn">
+          <strong>¿Confirmas que vas a enviar este traslado?</strong><br>
+          Enviarás <strong>${esc(prod?.name || prodId)} × ${fmt(parsed.value)} uds</strong> desde <strong style="color:${mySite.color || '#fff'}">${esc(mySite.name)}</strong> hacia <strong style="color:${destObj?.color || '#fff'}">${esc(destObj?.name || chosenDest)}</strong>.
+        </div>
+        <div class="verify-row">
+          <div class="row" style="gap:12px">
+            ${productVisual(prod, view.categories.indexOf(prod?.category || 'Cervezas'))}
+            <div>
+              <strong>${esc(prod?.name || prodId)}</strong>
+              <div class="small muted">Cantidad: <strong style="color:#fff">${fmt(parsed.value)} uds</strong> · Motivo: ${esc(reason)}</div>
+            </div>
+          </div>
+        </div>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" id="btn-tr-back">Cancelar</button>
+          <button type="button" class="btn primary" id="btn-tr-go">${icon('check', 16)} Sí, confirmar envío</button>
+        </div>
+      </div>`)
+    conf.querySelector('#btn-tr-back').onclick = () => conf.close()
+    conf.querySelector('#btn-tr-go').onclick = () => {
+      mutate((raw, { uid, nowIso }) => {
+        const trId = uid('tr')
+        raw.transfers.unshift({
+          id: trId,
           product: prodId,
-          shift: originShift.id,
-          kind: 'transferOut',
           qty: parsed.value,
-          at: nowIso(),
-          user: view.me.id,
-          reason: `Traslado enviado a ${chosenDest} (${trId})`
+          from: mySiteId,
+          to: chosenDest,
+          status: 'transit',
+          reason,
+          sentBy: view.me.id,
+          sentAt: nowIso(),
+          receivedBy: null,
+          receivedAt: null
         })
-      }
-    })
-    dlg.close()
-    const destName = otherSites.find(s => s.id === chosenDest)?.name || chosenDest
-    toast(`Traslado enviado hacia ${destName}. Le aparecerá enseguida en su barra.`)
-    rerender()
+        const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+        if (originShift) {
+          raw.moves.unshift({
+            id: uid('mv'),
+            location: mySiteId,
+            product: prodId,
+            shift: originShift.id,
+            kind: 'transferOut',
+            qty: parsed.value,
+            at: nowIso(),
+            user: view.me.id,
+            reason: `Traslado enviado a ${chosenDest} (${trId})`
+          })
+        }
+      })
+      conf.close()
+      toast(`Traslado enviado hacia ${destObj?.name || chosenDest}. Le aparecerá enseguida en su barra.`)
+      rerender()
+    }
   }
 }
 
@@ -613,30 +641,117 @@ function openTransferActionChooser(view, rerender) {
 
 function fulfillTransferRequest(view, trId, rerender) {
   const mySiteId = view.me.locations[0]
-  mutate((raw, { uid, nowIso }) => {
-    const tr = raw.transfers.find(x => x.id === trId)
-    if (!tr || tr.status !== 'requested') return
-    tr.from = mySiteId
-    tr.status = 'transit'
-    tr.sentBy = view.me.id
-    tr.sentAt = nowIso()
-    const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
-    if (originShift) {
-      raw.moves.unshift({
-        id: uid('mv'),
-        location: mySiteId,
-        product: tr.product,
-        shift: originShift.id,
-        kind: 'transferOut',
-        qty: tr.qty,
-        at: nowIso(),
-        user: view.me.id,
-        reason: `Traslado enviado a ${tr.to} (${tr.id})`
-      })
-    }
-  })
-  toast('Traslado enviado. La barra solicitante ya puede confirmar cuando le llegue.')
-  rerender()
+  const mySite = SITES.find(s => s.id === mySiteId)
+  const tr = view.transfers.find(x => x.id === trId)
+  if (!tr || tr.status !== 'requested') return
+  const destSite = SITES.find(s => s.id === tr.to)
+  const prod = view.products.find(p => p.id === tr.product)
+
+  const dlg = modal('Confirmar envío a otra barra', `
+    <div class="stack">
+      <div class="notice warn">
+        <strong>¿Confirmas que vas a enviar este producto?</strong><br>
+        Enviarás <strong>${esc(prod?.name || tr.product)} × ${fmt(tr.qty)} uds</strong> desde <strong style="color:${mySite?.color || '#fff'}">${esc(mySite?.name || mySiteId)}</strong> hacia <strong style="color:${destSite?.color || '#fff'}">${esc(destSite?.name || tr.to)}</strong>.
+      </div>
+      <div class="verify-row">
+        <div class="row" style="gap:12px">
+          ${productVisual(prod, view.categories.indexOf(prod?.category || 'Licores'))}
+          <div>
+            <strong>${esc(prod?.name || tr.product)} × ${fmt(tr.qty)} uds</strong>
+            <div class="small muted">Se descontará de tu inventario al confirmar.</div>
+          </div>
+        </div>
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" id="btn-fulfill-no">Cancelar</button>
+        <button type="button" class="btn primary" id="btn-fulfill-yes">${icon('check', 16)} Sí, enviar ahora</button>
+      </div>
+    </div>`)
+  dlg.querySelector('#btn-fulfill-no').onclick = () => dlg.close()
+  dlg.querySelector('#btn-fulfill-yes').onclick = () => {
+    mutate((raw, { uid, nowIso }) => {
+      const target = raw.transfers.find(x => x.id === trId)
+      if (!target || target.status !== 'requested') return
+      target.from = mySiteId
+      target.status = 'transit'
+      target.sentBy = view.me.id
+      target.sentAt = nowIso()
+      const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+      if (originShift) {
+        raw.moves.unshift({
+          id: uid('mv'),
+          location: mySiteId,
+          product: target.product,
+          shift: originShift.id,
+          kind: 'transferOut',
+          qty: target.qty,
+          at: nowIso(),
+          user: view.me.id,
+          reason: `Traslado enviado a ${target.to} (${target.id})`
+        })
+      }
+    })
+    dlg.close()
+    toast(`Enviado a ${destSite?.name || tr.to}. La barra solicitante ya puede confirmar cuando le llegue.`)
+    rerender()
+  }
+}
+
+function confirmReceiveTransfer(view, trId, rerender) {
+  const tr = view.transfers.find(x => x.id === trId)
+  if (!tr || tr.status !== 'transit') return
+  const fromSite = SITES.find(s => s.id === tr.from)
+  const toSite = SITES.find(s => s.id === tr.to)
+  const prod = view.products.find(p => p.id === tr.product)
+
+  const dlg = modal('Confirmar llegada de traslado', `
+    <div class="stack">
+      <div class="notice ok">
+        <strong>¿Confirmas que ya te llegó este traslado?</strong><br>
+        Ingresarán <strong>${esc(prod?.name || tr.product)} × ${fmt(tr.qty)} uds</strong> enviados desde <strong style="color:${fromSite?.color || '#fff'}">${esc(fromSite?.name || tr.from)}</strong> a tu barra (<strong>${esc(toSite?.name || tr.to)}</strong>).
+      </div>
+      <div class="verify-row">
+        <div class="row" style="gap:12px">
+          ${productVisual(prod, view.categories.indexOf(prod?.category || 'Cervezas'))}
+          <div>
+            <strong>${esc(prod?.name || tr.product)} × ${fmt(tr.qty)} uds</strong>
+            <div class="small muted">Al confirmar se sumará automáticamente a tu stock.</div>
+          </div>
+        </div>
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" id="btn-recv-no">Cancelar</button>
+        <button type="button" class="btn ok-btn" id="btn-recv-yes">${icon('check', 16)} Sí, confirmar que llegó</button>
+      </div>
+    </div>`)
+  dlg.querySelector('#btn-recv-no').onclick = () => dlg.close()
+  dlg.querySelector('#btn-recv-yes').onclick = () => {
+    mutate((raw, { uid, nowIso }) => {
+      const target = raw.transfers.find(x => x.id === trId)
+      if (!target || target.status !== 'transit') return
+      target.status = 'received'
+      target.receivedBy = view.me.id
+      target.receivedAt = nowIso()
+      const openSh = raw.shifts.find(sh => sh.location === target.to && sh.status === 'open')
+      if (openSh) {
+        raw.moves.unshift({
+          id: uid('mv'),
+          location: target.to,
+          product: target.product,
+          shift: openSh.id,
+          kind: 'transferIn',
+          qty: target.qty,
+          at: nowIso(),
+          user: view.me.id,
+          reason: `Traslado recibido de ${target.from} (${target.id})`
+        })
+        if (openSh.lines[target.product]?.final != null) openSh.lines[target.product].final += target.qty
+      }
+    })
+    dlg.close()
+    toast('Traslado confirmado y sumado a tu barra')
+    rerender()
+  }
 }
 
 function renderIncomingTransfersBanner(view) {
@@ -1084,33 +1199,7 @@ export function bindBoardEvents(ctx) {
     })
 
     document.querySelectorAll('[data-accept-incoming]').forEach(btn => {
-      btn.onclick = () => {
-        const id = btn.dataset.acceptIncoming
-        mutate((raw, { uid, nowIso }) => {
-          const tr = raw.transfers.find(x => x.id === id)
-          if (!tr || tr.status !== 'transit') return
-          tr.status = 'received'
-          tr.receivedBy = view.me.id
-          tr.receivedAt = nowIso()
-          const openSh = raw.shifts.find(sh => sh.location === tr.to && sh.status === 'open')
-          if (openSh) {
-            raw.moves.unshift({
-              id: uid('mv'),
-              location: tr.to,
-              product: tr.product,
-              shift: openSh.id,
-              kind: 'transferIn',
-              qty: tr.qty,
-              at: nowIso(),
-              user: view.me.id,
-              reason: `Traslado recibido de ${tr.from} (${tr.id})`
-            })
-            if (openSh.lines[tr.product]?.final != null) openSh.lines[tr.product].final += tr.qty
-          }
-        })
-        toast('Traslado recibido y sumado a tu barra')
-        rerender()
-      }
+      btn.onclick = () => confirmReceiveTransfer(view, btn.dataset.acceptIncoming, rerender)
     })
   }
 
@@ -1298,7 +1387,6 @@ export function renderSheetView(ctx) {
           <select id="sheet-shift" aria-label="Jornada">
             ${locShifts.map(sh => `<option value="${esc(sh.id)}" ${sh.id === shift?.id ? 'selected' : ''}>${dateShort(sh.date)} · ${sh.status === 'open' ? 'En curso' : 'Cerrada'}</option>`).join('')}
           </select>
-          ${editable ? `<button type="button" class="btn ok-btn" id="btn-quick-count">⚡ Conteo rápido</button>` : ''}
           ${editable ? `<button type="button" class="btn primary" id="btn-add-move">${icon('plus', 16)} Registrar novedad</button>` : ''}
         </div>
       </div>
@@ -1488,59 +1576,6 @@ export function bindSheetEvents(ctx) {
     }
   })
 
-  // Modo Conteo Rápido (1 producto a la vez con foto grande)
-  const qcBtn = document.getElementById('btn-quick-count')
-  if (qcBtn) {
-    qcBtn.onclick = () => {
-      const shift = view.shifts.find(x => x.id === uiState.shiftId)
-      if (!shift) return
-      const rows = shift.summary.sheet
-      let idx = 0
-      const mountQC = () => {
-        const r = rows[idx]
-        const latestSh = view.shifts.find(x => x.id === uiState.shiftId)
-        const curVal = Number(latestSh?.lines[r.product]?.final ?? r.final ?? 0)
-        const dlg = modal(`⚡ Conteo rápido (${idx + 1} / ${rows.length})`, `
-          <div class="stack">
-            <div class="qc-card">
-              ${r.image ? `<img class="qc-img" src="../assets/productos/${esc(r.image)}" alt="${esc(r.name)}">` : ''}
-              <div>
-                <span class="tag info">${esc(r.category)}</span>
-                <h2 style="font-size:1.35rem;margin-top:6px">${esc(r.name)}</h2>
-                <p class="small muted">Inicial: <strong>${fmt(r.initial)}</strong> · Disponible: <strong>${fmt(r.total)}</strong></p>
-              </div>
-              <div class="row" style="justify-content:center;gap:16px">
-                <button type="button" class="step-btn big" id="qc-minus">−</button>
-                <div class="qc-num" id="qc-val">${fmt(curVal)}</div>
-                <button type="button" class="step-btn big" id="qc-plus">+</button>
-              </div>
-              <div class="small muted">Conteo final físico en barra</div>
-            </div>
-            <div class="between">
-              <button type="button" class="btn ghost" id="qc-prev" ${idx === 0 ? 'disabled' : ''}>← Anterior</button>
-              <button type="button" class="btn primary" id="qc-next">${idx === rows.length - 1 ? 'Finalizar conteo ✓' : 'Siguiente →'}</button>
-            </div>
-          </div>`)
-        let localVal = curVal
-        const syncLocal = n => {
-          localVal = Math.max(0, n)
-          haptic(20)
-          dlg.querySelector('#qc-val').textContent = fmt(localVal)
-          updateFinalQty(r.product, localVal)
-          r.final = localVal
-        }
-        dlg.querySelector('#qc-minus').onclick = () => syncLocal(localVal - 1)
-        dlg.querySelector('#qc-plus').onclick = () => syncLocal(localVal + 1)
-        dlg.querySelector('#qc-prev').onclick = () => { if (idx > 0) { idx--; mountQC() } }
-        dlg.querySelector('#qc-next').onclick = () => {
-          if (idx < rows.length - 1) { idx++; mountQC() }
-          else { dlg.close(); toast('Conteo rápido guardado'); rerender() }
-        }
-      }
-      mountQC()
-    }
-  }
-
   document.querySelectorAll('[data-final-prod]').forEach(inp => {
     inp.onchange = () => {
       const parsed = parseStrictQty(inp.value)
@@ -1722,32 +1757,7 @@ export function bindTransfersEvents(ctx) {
   })
 
   document.querySelectorAll('[data-tr-receive]').forEach(btn => {
-    btn.onclick = () => {
-      const id = btn.dataset.trReceive
-      mutate((raw, { uid, nowIso }) => {
-        const tr = raw.transfers.find(x => x.id === id)
-        if (!tr || tr.status !== 'transit') return
-        tr.status = 'received'
-        tr.receivedBy = view.me.id
-        tr.receivedAt = nowIso()
-        const openShift = raw.shifts.find(sh => sh.location === tr.to && sh.status === 'open')
-        if (openShift) {
-          raw.moves.unshift({
-            id: uid('mv'),
-            location: tr.to,
-            product: tr.product,
-            shift: openShift.id,
-            kind: 'transferIn',
-            qty: tr.qty,
-            at: nowIso(),
-            user: view.me.id,
-            reason: `Traslado recibido de ${tr.from} (${tr.id})`
-          })
-        }
-      })
-      toast('Recepción confirmada y sumada al inventario')
-      rerender()
-    }
+    btn.onclick = () => confirmReceiveTransfer(view, btn.dataset.trReceive, rerender)
   })
 }
 
