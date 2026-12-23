@@ -24,7 +24,8 @@
       renderBoardView, bindBoardEvents,
       renderSheetView, bindSheetEvents,
       renderTransfersView, bindTransfersEvents,
-      renderCashView, bindCashEvents
+      renderCashView, bindCashEvents,
+      renderSettingsView, bindSettingsEvents
     } from '../shared/views.js'
 
     const profile = await requireAuth('bar')
@@ -51,7 +52,8 @@
           { id: 'mi-barra', label: 'Mi Barra', icon: 'layout-dashboard', badge: pendingDeliveries },
           { id: 'hoja', label: 'Hoja de Cierre', icon: 'clipboard-list' },
           { id: 'traslados', label: 'Traslados', icon: 'arrow-left-right', badge: pendingTransfers },
-          { id: 'caja', label: 'Mi Caja y Cierre', icon: 'wallet' }
+          { id: 'caja', label: 'Mi Caja y Cierre', icon: 'wallet' },
+          { id: 'ajustes', label: 'Configuración', icon: 'settings' }
         ]
         if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'mi-barra'
 
@@ -60,7 +62,8 @@
           'mi-barra': () => renderBoardView(ctx),
           hoja: () => renderSheetView(ctx),
           traslados: () => renderTransfersView(ctx),
-          caja: () => renderCashView(ctx)
+          caja: () => renderCashView(ctx),
+          ajustes: () => renderSettingsView(ctx)
         }[uiState.tab]()
 
         document.getElementById('app').innerHTML =
@@ -85,7 +88,8 @@
           'mi-barra': bindBoardEvents,
           hoja: bindSheetEvents,
           traslados: bindTransfersEvents,
-          caja: bindCashEvents
+          caja: bindCashEvents,
+          ajustes: bindSettingsEvents
         }
         binders[uiState.tab]?.(ctx)
       }

@@ -25,7 +25,8 @@
       renderCatalogView, bindCatalogEvents,
       renderCashView, bindCashEvents,
       renderReportsView, bindReportsEvents,
-      renderBoardView, bindBoardEvents
+      renderBoardView, bindBoardEvents,
+      renderSettingsView, bindSettingsEvents
     } from '../shared/views.js'
 
     const profile = await requireAuth('accountant')
@@ -39,7 +40,8 @@
           { id: 'catalogo', label: 'Catálogo', icon: 'boxes' },
           { id: 'caja', label: 'Caja y Conciliación', icon: 'wallet' },
           { id: 'informes', label: 'Informes y CSV', icon: 'file-spreadsheet' },
-          { id: 'panel', label: 'Tablero Sedes', icon: 'layout-dashboard' }
+          { id: 'panel', label: 'Tablero Sedes', icon: 'layout-dashboard' },
+          { id: 'ajustes', label: 'Configuración', icon: 'settings' }
         ]
         if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'costos'
 
@@ -49,7 +51,8 @@
           catalogo: () => renderCatalogView(ctx),
           caja: () => renderCashView(ctx),
           informes: () => renderReportsView(ctx),
-          panel: () => renderBoardView(ctx)
+          panel: () => renderBoardView(ctx),
+          ajustes: () => renderSettingsView(ctx)
         }[uiState.tab]()
 
         document.getElementById('app').innerHTML =
@@ -75,7 +78,8 @@
           catalogo: bindCatalogEvents,
           caja: bindCashEvents,
           informes: bindReportsEvents,
-          panel: bindBoardEvents
+          panel: bindBoardEvents,
+          ajustes: bindSettingsEvents
         }
         binders[uiState.tab]?.(ctx)
       }

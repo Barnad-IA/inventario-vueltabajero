@@ -9,9 +9,9 @@
    ===================================================================== */
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
-import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest } from './store.js'
+import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest, getLiveBarQty } from './store.js'
 import { uploadProofToStorage, logout } from './auth.js'
-import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission } from './notifications.js'
+import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission, isStandalone, triggerInstallPWA } from './notifications.js'
 
 const stockStatus = (val, min, warn) => {
   if (val == null) return 'unknown'
@@ -445,7 +445,16 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     if (!parsed.ok || parsed.value < 1) throw new Error('Ingresa un número entero positivo (1 o mayor).')
     const kind = locked ? presetKind : data.kind
     let alertInfo = null
+    let stockErr = ''
     mutate((raw, { uid, nowIso }) => {
+      if (kind === 'damage' || kind === 'gift') {
+        const avail = getLiveBarQty(raw, locationId, data.product)
+        if (parsed.value > avail) {
+          const pName = raw.products.find(x => x.id === data.product)?.name || data.product
+          stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${pName}. No puedes registrar ${fmt(parsed.value)} uds de ${kindLabels[kind]}.`
+          return
+        }
+      }
       raw.moves.unshift({
         id: uid('mv'),
         location: locationId,
@@ -474,6 +483,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
         }
       }
     })
+    if (stockErr) throw new Error(stockErr)
     haptic(30)
     toast(`${kindLabels[kind] || 'Novedad'} registrada`)
     if (alertInfo) {
@@ -513,9 +523,13 @@ function openSendTransferModal(view, rerender) {
         </div>
       </div>
       <div class="grid2">
-        <label class="field full">Producto
+        <label class="field full">Producto (con tu stock disponible)
           <select name="product" required>
-            ${view.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
+            ${view.products.map(p => {
+              const myShift = view.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+              const avail = myShift?.lines[p.id]?.final ?? view.stock[mySiteId]?.[p.id]?.qty ?? 0
+              return `<option value="${esc(p.id)}">${esc(p.name)} · Disp: ${fmt(avail)} uds (${esc(p.category)})</option>`
+            }).join('')}
           </select>
         </label>
         <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="12" required></label>
@@ -542,6 +556,11 @@ function openSendTransferModal(view, rerender) {
     if (!parsed.ok || parsed.value < 1) return toast('Ingresa una cantidad válida (número entero mayor a 0).', true)
     const prodId = String(fd.get('product'))
     const prod = view.products.find(x => x.id === prodId)
+    const myOpen = view.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+    const myAvail = myOpen?.lines[prodId]?.final ?? view.stock[mySiteId]?.[prodId]?.qty ?? 0
+    if (parsed.value > myAvail) {
+      return toast(`Solo tienes ${fmt(myAvail)} uds disponibles de ${prod?.name || prodId}. No puedes enviar ${fmt(parsed.value)} uds.`, true)
+    }
     const destObj = otherSites.find(s => s.id === chosenDest)
     const reason = String(fd.get('reason') || '').trim() || 'Traslado entre barras'
 
@@ -596,6 +615,13 @@ function openSendTransferModal(view, rerender) {
             user: view.me.id,
             reason: `Traslado enviado a ${chosenDest} (${trId})`
           })
+          if (originShift.lines[prodId]?.final != null) {
+            originShift.lines[prodId].final = Math.max(0, originShift.lines[prodId].final - parsed.value)
+          }
+        }
+        if (raw.stock[mySiteId]?.[prodId]) {
+          raw.stock[mySiteId][prodId].qty = Math.max(0, raw.stock[mySiteId][prodId].qty - parsed.value)
+          raw.stock[mySiteId][prodId].at = nowIso()
         }
       })
       conf.close()
@@ -702,9 +728,15 @@ function fulfillTransferRequest(view, trId, rerender) {
     </div>`)
   dlg.querySelector('#btn-fulfill-no').onclick = () => dlg.close()
   dlg.querySelector('#btn-fulfill-yes').onclick = () => {
+    let stockErr = ''
     mutate((raw, { uid, nowIso }) => {
       const target = raw.transfers.find(x => x.id === trId)
       if (!target || target.status !== 'requested') return
+      const avail = getLiveBarQty(raw, mySiteId, target.product)
+      if (avail < target.qty) {
+        stockErr = `Solo tienes ${fmt(avail)} uds disponibles; no alcanza para enviar ${fmt(target.qty)} uds.`
+        return
+      }
       target.from = mySiteId
       target.status = 'transit'
       target.sentBy = view.me.id
@@ -722,9 +754,17 @@ function fulfillTransferRequest(view, trId, rerender) {
           user: view.me.id,
           reason: `Traslado enviado a ${target.to} (${target.id})`
         })
+        if (originShift.lines[target.product]?.final != null) {
+          originShift.lines[target.product].final = Math.max(0, originShift.lines[target.product].final - target.qty)
+        }
+      }
+      if (raw.stock[mySiteId]?.[target.product]) {
+        raw.stock[mySiteId][target.product].qty = Math.max(0, raw.stock[mySiteId][target.product].qty - target.qty)
+        raw.stock[mySiteId][target.product].at = nowIso()
       }
     })
     dlg.close()
+    if (stockErr) return toast(stockErr, true)
     toast(`Enviado a ${destSite?.name || tr.to}. La barra solicitante ya puede confirmar cuando le llegue.`)
     rerender()
   }
@@ -888,8 +928,13 @@ function openCloseBarSummaryModal(view, shift, rerender) {
     return { cat, before, after, sold }
   })
   const rem = REMIT_LABEL(sm.remittance)
+  const negRows = sm.sheet.filter(r => r.issue)
+  const pendingIn = (view.transfers || []).filter(t => t.status === 'transit' && t.to === shift.location)
+  const hasBlockers = negRows.length > 0 || pendingIn.length > 0
   const dlg = modal(`Confirmar cierre de barra · ${site?.name || shift.location}`, `
     <div class="stack">
+      ${negRows.length ? `<div class="notice bad"><strong>No puedes cerrar todavía:</strong> Hay ${negRows.length} producto(s) con conteo final mayor al disponible (${negRows.map(r => esc(r.name)).slice(0, 3).join(', ')}). Corrige el conteo en <strong>Hoja de Cierre</strong>.</div>` : ''}
+      ${pendingIn.length ? `<div class="notice bad"><strong>Traslados sin recibir:</strong> Tienes ${pendingIn.length} traslado(s) en camino hacia tu barra. Confirma que llegaron antes de cerrar para que no salga descuadre.</div>` : ''}
       <div class="notice warn">
         <strong>¿Confirmas que estás cerrando ${esc(site?.name || shift.location)} (${dateShort(shift.date)})?</strong><br>
         Revisa el resumen de <strong>Antes vs. Ahora</strong>. Al cerrar, el inventario final pasará automáticamente como <strong>Inicial</strong> de la siguiente jornada.
@@ -913,7 +958,7 @@ function openCloseBarSummaryModal(view, shift, rerender) {
       </div>
       <div class="form-actions row">
         <button type="button" class="btn ghost" data-cancel-final-close>← Volver a revisar</button>
-        <button type="button" class="btn danger" id="btn-confirm-final-close">Sí, cerrar barra definitivamente</button>
+        <button type="button" class="btn danger" id="btn-confirm-final-close" ${hasBlockers ? 'disabled' : ''}>Sí, cerrar barra definitivamente</button>
       </div>
     </div>`, true)
   dlg.querySelector('[data-cancel-final-close]').onclick = () => dlg.close()
@@ -2524,51 +2569,71 @@ export function bindReportsEvents(ctx) {
    ===================================================================== */
 export function renderSettingsView(ctx) {
   const { view } = ctx
+  const isAdmin = view.role === 'admin'
   const alertsOn = view.settings?.alertsEnabled !== false
   const perm = notificationsStatus()
+  const installed = isStandalone()
+  const roleLabelMap = {
+    admin: 'Administrador',
+    owner: 'Propietaria',
+    accountant: 'Contador',
+    bar: `Jefe de Barra · ${view.sites[0]?.name || ''}`
+  }
+
   return `
     <div class="stack">
       <div class="between">
         <div>
-          <h1>Configuración y Notificaciones</h1>
-          <p class="muted small">Control global de notificaciones, pruebas en vivo con el equipo y edición de precios y costos internos.</p>
+          <h1>Configuración</h1>
+          <p class="muted small">${isAdmin ? 'Sesión, instalación de app, notificaciones globales, pruebas en vivo y precios del catálogo.' : 'Tu sesión, instalación de la app en este celular y configuración de notificaciones.'}</p>
         </div>
-        <button type="button" class="btn primary" id="btn-add-prod">${icon('plus', 16)} Nuevo producto</button>
+        ${isAdmin ? `<button type="button" class="btn primary" id="btn-add-prod">${icon('plus', 16)} Nuevo producto</button>` : ''}
       </div>
 
       <div class="panel between">
         <div class="row" style="gap:12px">
-          <span class="avatar">${esc((view.me.name || 'J')[0].toUpperCase())}</span>
+          <span class="avatar">${esc((view.me.name || 'U')[0].toUpperCase())}</span>
           <div>
             <strong>${esc(view.me.name)}</strong>
-            <div class="small muted">Sesión activa · Administrador</div>
+            <div class="small muted">Sesión activa · ${esc(roleLabelMap[view.role] || view.role)}</div>
           </div>
         </div>
         <button type="button" class="btn danger sm" id="btn-cfg-logout">${icon('log-out', 15)} Cerrar sesión</button>
       </div>
 
-      <div class="panel stack">
-        <div class="between">
-          <div>
-            <h2>Notificaciones y Pruebas en Vivo (Capacitación)</h2>
-            <p class="small muted">Activa o desactiva las alertas para todos los usuarios y envía ejemplos reales a todos los celulares conectados.</p>
+      <div class="grid2">
+        <div class="panel stack" style="gap:10px">
+          <div class="between">
+            <strong>App en este celular (PWA)</strong>
+            <span class="tag ${installed ? 'ok' : 'info'}">${installed ? 'Instalada ✓' : 'Web'}</span>
           </div>
-          <label class="check">
-            <input type="checkbox" id="toggle-global-alerts" ${alertsOn ? 'checked' : ''}>
-            <strong>${alertsOn ? 'Alertas activadas para todos' : 'Alertas desactivadas'}</strong>
-          </label>
+          <p class="small muted">${installed ? 'Ya estás usando la aplicación instalada en tu pantalla de inicio.' : 'Instala la app en tu celular para abrir en pantalla completa y trabajar incluso si baja el Wi-Fi.'}</p>
+          ${!installed ? `<div><button type="button" class="btn primary sm" id="btn-cfg-install">📲 Instalar App en este celular</button></div>` : ''}
         </div>
 
-        <div class="grid2">
-          <div class="detail-capsule">
-            <div class="between">
-              <strong>Permiso en este dispositivo</strong>
-              <span class="tag ${perm === 'granted' ? 'ok' : perm === 'denied' ? 'bad' : 'warn'}">${perm === 'granted' ? 'Permitido' : perm === 'denied' ? 'Bloqueado' : 'Sin activar'}</span>
+        <div class="panel stack" style="gap:10px">
+          <div class="between">
+            <strong>Notificaciones en este dispositivo</strong>
+            <span class="tag ${perm === 'granted' ? 'ok' : perm === 'denied' ? 'bad' : 'warn'}">${perm === 'granted' ? 'Permitido' : perm === 'denied' ? 'Bloqueado' : 'Sin activar'}</span>
+          </div>
+          <p class="small muted">Activa las alertas para recibir avisos con sonido y vibración de traslados, entregas o stock crítico.</p>
+          <div>
+            <button type="button" class="btn sm ${perm === 'granted' ? 'ok-btn' : 'primary'}" id="btn-cfg-perm">${perm === 'granted' ? '🔔 Probar en este equipo' : '🔔 Activar en este equipo'}</button>
+          </div>
+        </div>
+      </div>
+
+      ${isAdmin ? `
+        <div class="panel stack">
+          <div class="between">
+            <div>
+              <h2>Control Global de Notificaciones y Pruebas en Vivo</h2>
+              <p class="small muted">Activa o desactiva las alertas para todos los usuarios y envía ejemplos reales a todos los celulares conectados.</p>
             </div>
-            <p class="small muted">En cada celular del equipo solo hay que permitir notificaciones una vez al instalar la app.</p>
-            <div class="row" style="margin-top:4px">
-              <button type="button" class="btn sm ${perm === 'granted' ? 'ok-btn' : 'primary'}" id="btn-cfg-perm">${perm === 'granted' ? '🔔 Probar en este equipo' : '🔔 Activar en este equipo'}</button>
-            </div>
+            <label class="check">
+              <input type="checkbox" id="toggle-global-alerts" ${alertsOn ? 'checked' : ''}>
+              <strong>${alertsOn ? 'Alertas activadas para todos' : 'Alertas desactivadas'}</strong>
+            </label>
           </div>
 
           <div class="detail-capsule">
@@ -2583,49 +2648,48 @@ export function renderSettingsView(ctx) {
             </button>
           </div>
         </div>
-      </div>
 
-      <div class="panel stack">
-        <h2>Catálogo (${view.products.length} referencias)</h2>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Código</th><th>Producto</th><th>Categoría</th><th class="right">Precio venta</th><th class="right">Costo interno</th><th class="right">Editar</th></tr></thead>
-            <tbody>
-              ${view.products.map(p => `<tr>
-                <td><code>${esc(p.code)}</code></td>
-                <td>
-                  <div class="row" style="gap:10px;flex-wrap:nowrap">
-                    ${productVisual(p, view.categories.indexOf(p.category))}
-                    <div><strong>${esc(p.name)}</strong> <span class="small muted">${esc(p.size)}</span></div>
-                  </div>
-                </td>
-                <td>${esc(p.category)}</td>
-                <td class="right money">${money(p.price)}</td>
-                <td class="right money muted">${money(p.cost)}</td>
-                <td class="right"><button type="button" class="btn sm" data-edit-prod="${esc(p.id)}">Editar</button></td>
-              </tr>`).join('')}
-            </tbody>
-          </table>
+        <div class="panel stack">
+          <h2>Catálogo (${view.products.length} referencias)</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Código</th><th>Producto</th><th>Categoría</th><th class="right">Precio venta</th><th class="right">Costo interno</th><th class="right">Editar</th></tr></thead>
+              <tbody>
+                ${view.products.map(p => `<tr>
+                  <td><code>${esc(p.code)}</code></td>
+                  <td>
+                    <div class="verify-item-head">
+                      ${productVisual(p, view.categories.indexOf(p.category))}
+                      <div><strong>${esc(p.name)}</strong> <span class="small muted">${esc(p.size)}</span></div>
+                    </div>
+                  </td>
+                  <td>${esc(p.category)}</td>
+                  <td class="right money">${money(p.price)}</td>
+                  <td class="right money muted">${money(p.cost)}</td>
+                  <td class="right"><button type="button" class="btn sm" data-edit-prod="${esc(p.id)}">Editar</button></td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
 
-      <div class="panel stack">
-        <h2>Cuentas y perfiles activos (${view.users.length})</h2>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Sede asignada</th><th>Estado</th></tr></thead>
-            <tbody>
-              ${view.users.map(u => `<tr>
-                <td><strong>${esc(u.name)}</strong></td>
-                <td><code>${esc(u.login)}</code></td>
-                <td><span class="tag info">${esc(u.role)}</span></td>
-                <td class="small muted">${u.locations.length ? u.locations.join(', ') : 'Todas las sedes'}</td>
-                <td><span class="tag ${u.active ? 'ok' : 'bad'}">${u.active ? 'Activo' : 'Inactivo'}</span></td>
-              </tr>`).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        <div class="panel stack">
+          <h2>Cuentas y perfiles activos (${view.users.length})</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Sede asignada</th><th>Estado</th></tr></thead>
+              <tbody>
+                ${view.users.map(u => `<tr>
+                  <td><strong>${esc(u.name)}</strong></td>
+                  <td><code>${esc(u.login)}</code></td>
+                  <td><span class="tag info">${esc(u.role)}</span></td>
+                  <td class="small muted">${u.locations.length ? u.locations.join(', ') : 'Todas las sedes'}</td>
+                  <td><span class="tag ${u.active ? 'ok' : 'bad'}">${u.active ? 'Activo' : 'Inactivo'}</span></td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : ''}
     </div>`
 }
 
@@ -2634,6 +2698,9 @@ export function bindSettingsEvents(ctx) {
 
   const cfgLogout = document.getElementById('btn-cfg-logout')
   if (cfgLogout) cfgLogout.onclick = () => logout('../index.html')
+
+  const cfgInstall = document.getElementById('btn-cfg-install')
+  if (cfgInstall) cfgInstall.onclick = () => triggerInstallPWA()
 
   const toggleAlerts = document.getElementById('toggle-global-alerts')
   if (toggleAlerts) {

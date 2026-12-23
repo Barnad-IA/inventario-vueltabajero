@@ -23,7 +23,8 @@
     import {
       renderOwnerHomeView, bindOwnerHomeEvents,
       renderCashView, bindCashEvents,
-      renderReportsView, bindReportsEvents
+      renderReportsView, bindReportsEvents,
+      renderSettingsView, bindSettingsEvents
     } from '../shared/views.js'
 
     const profile = await requireAuth('owner')
@@ -36,7 +37,8 @@
         const tabs = [
           { id: 'resumen', label: 'Resumen Ejecutivo', icon: 'layout-dashboard', badge: pendingBank },
           { id: 'caja', label: 'Remesas y Caja', icon: 'wallet', badge: pendingBank },
-          { id: 'informes', label: 'Informes', icon: 'chart-no-axes-combined' }
+          { id: 'informes', label: 'Informes', icon: 'chart-no-axes-combined' },
+          { id: 'ajustes', label: 'Configuración', icon: 'settings' }
         ]
         if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'resumen'
 
@@ -44,7 +46,8 @@
         const content = {
           resumen: () => renderOwnerHomeView(ctx),
           caja: () => renderCashView(ctx),
-          informes: () => renderReportsView(ctx)
+          informes: () => renderReportsView(ctx),
+          ajustes: () => renderSettingsView(ctx)
         }[uiState.tab]()
 
         document.getElementById('app').innerHTML =
@@ -68,7 +71,8 @@
         const binders = {
           resumen: bindOwnerHomeEvents,
           caja: bindCashEvents,
-          informes: bindReportsEvents
+          informes: bindReportsEvents,
+          ajustes: bindSettingsEvents
         }
         binders[uiState.tab]?.(ctx)
       }

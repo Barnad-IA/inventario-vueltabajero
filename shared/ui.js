@@ -96,13 +96,8 @@ export function formModal(title, fieldsHtml, onSave, submitText = 'Guardar', wid
   }
 }
 
-export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, extraRight = '', hideUserActions = false }) {
+export function renderTopbar({ roleLabel, tabs, activeTab, roleColor, extraRight = '' }) {
   document.documentElement.style.setProperty('--role-color', roleColor)
-  const initial = (userName || '?').trim()[0]?.toUpperCase() || '?'
-  const alertState = notificationsStatus()
-  const showInstall = !isStandalone()
-  // Botón discreto de activar permiso solo si aún no está concedido en este celular (una vez concedido desaparece de la barra)
-  const needsAlertSetup = alertState === 'default' && !hideUserActions
   return `
     <header class="topbar-wrap">
       <div class="shell topbar">
@@ -121,18 +116,7 @@ export function renderTopbar({ roleLabel, userName, tabs, activeTab, roleColor, 
               ${t.badge ? `<span class="counter">${t.badge}</span>` : ''}
             </button>`).join('')}
         </nav>
-        ${!hideUserActions || showInstall || extraRight ? `
-        <div class="row" style="gap:6px;flex-wrap:nowrap">
-          ${extraRight}
-          ${showInstall ? `<button type="button" class="btn sm" data-install-pwa title="Instalar como app en este celular">Instalar App</button>` : ''}
-          ${needsAlertSetup ? `<button type="button" class="btn sm" data-alerts-btn title="Activar notificaciones en este celular">🔔 Activar</button>` : ''}
-          ${!hideUserActions ? `
-          <span class="profile-chip" title="${esc(userName)}">
-            <span class="avatar">${esc(initial)}</span>
-            <span>${esc(userName.split(' ')[0])}</span>
-          </span>
-          <button type="button" class="btn sm ghost" data-logout-btn title="Cerrar sesión">${icon('log-out', 15)} Salir</button>` : ''}
-        </div>` : ''}
+        ${extraRight ? `<div class="row" style="gap:6px;flex-wrap:nowrap">${extraRight}</div>` : ''}
       </div>
     </header>`
 }
