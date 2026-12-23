@@ -10,7 +10,7 @@
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
 import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES } from './store.js'
-import { uploadProofToStorage } from './auth.js'
+import { uploadProofToStorage, logout } from './auth.js'
 import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission } from './notifications.js'
 
 const stockStatus = (val, min, warn) => {
@@ -2493,6 +2493,17 @@ export function renderSettingsView(ctx) {
         <button type="button" class="btn primary" id="btn-add-prod">${icon('plus', 16)} Nuevo producto</button>
       </div>
 
+      <div class="panel between">
+        <div class="row" style="gap:12px">
+          <span class="avatar">${esc((view.me.name || 'J')[0].toUpperCase())}</span>
+          <div>
+            <strong>${esc(view.me.name)}</strong>
+            <div class="small muted">Sesión activa · Administrador</div>
+          </div>
+        </div>
+        <button type="button" class="btn danger sm" id="btn-cfg-logout">${icon('log-out', 15)} Cerrar sesión</button>
+      </div>
+
       <div class="panel stack">
         <div class="between">
           <div>
@@ -2577,6 +2588,9 @@ export function renderSettingsView(ctx) {
 
 export function bindSettingsEvents(ctx) {
   const { view, rerender } = ctx
+
+  const cfgLogout = document.getElementById('btn-cfg-logout')
+  if (cfgLogout) cfgLogout.onclick = () => logout('../index.html')
 
   const toggleAlerts = document.getElementById('toggle-global-alerts')
   if (toggleAlerts) {

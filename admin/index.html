@@ -62,7 +62,8 @@
             userName: profile.full_name || view.me.name,
             roleColor: ROLES.admin.color,
             tabs,
-            activeTab: uiState.tab
+            activeTab: uiState.tab,
+            hideUserActions: true
           }) + `<main class="shell">${content}</main>`
 
         bindTopbarTools(render)
