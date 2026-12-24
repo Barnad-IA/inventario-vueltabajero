@@ -3897,3 +3897,207 @@ export function bindSettingsEvents(ctx) {
     }
   })
 }
+
+/* =====================================================================
+   7. RESUMEN DE MOVIMIENTOS (EXCLUSIVO PERFIL BARRA — SOLO SU SEDE)
+   ===================================================================== */
+export function renderBarMovementsView(ctx) {
+  const { view, uiState } = ctx
+  const site = view.sites[0]
+  if (!site) return '<div class="empty">Sin sede asignada.</div>'
+
+  const myShifts = view.shifts.filter(sh => sh.location === site.id)
+  if (!uiState.movShiftId || !myShifts.some(sh => sh.id === uiState.movShiftId)) {
+    const open = myShifts.find(sh => sh.status === 'open')
+    uiState.movShiftId = (open || myShifts[0])?.id || null
+  }
+  const shift = myShifts.find(sh => sh.id === uiState.movShiftId)
+  const filter = uiState.movFilter || 'all'
+  const query = (uiState.movQuery || '').trim().toLowerCase()
+  const userName = id => view.users.find(u => u.id === id)?.name || '—'
+
+  const KIND_META = {
+    in:          { group: 'in',     label: 'Entrada',            cls: 'ok',   sign: '+' },
+    transferIn:  { group: 'in',     label: 'Entrada / Traslado', cls: 'ok',   sign: '+' },
+    buy:         { group: 'buy',    label: 'Recompra',           cls: 'info', sign: '+' },
+    transferOut: { group: 'out',    label: 'Salida',             cls: 'warn', sign: '−' },
+    gift:        { group: 'gift',   label: 'Cortesía',           cls: 'info', sign: '−' },
+    damage:      { group: 'damage', label: 'Daño',               cls: 'bad',  sign: '−' }
+  }
+
+  const invItems = shift
+    ? (view.moves || [])
+        .filter(m => m.shift === shift.id && m.location === site.id)
+        .map(m => {
+          const meta = KIND_META[m.kind] || { group: 'other', label: m.kind, cls: '', sign: '' }
+          const prod = view.products.find(p => p.id === m.product)
+          return {
+            id: m.id,
+            at: m.at || '',
+            group: meta.group,
+            label: meta.label,
+            cls: meta.cls,
+            sign: meta.sign,
+            prod,
+            prodName: prod?.name || m.product,
+            qty: Number(m.qty || 0),
+            amount: null,
+            detail: m.note || '—',
+            by: userName(m.user),
+            proofImage: m.proofImage || null
+          }
+        })
+    : []
+
+  const creditItems = shift
+    ? (shift.cash?.receivables || []).map(r => {
+        const prod = r.product ? view.products.find(p => p.id === r.product) : null
+        const typeLabel = r.creditType === 'nomina' ? 'Descuento nómina'
+          : r.creditType === 'cliente' ? 'Cliente autorizado'
+          : r.creditType === 'dano_licor' ? 'Daño licor (cobro)'
+          : 'Cuenta por cobrar'
+        return {
+          id: r.id,
+          at: r.at || '',
+          group: 'credit',
+          label: 'Consumo / Cartera',
+          cls: 'warn',
+          sign: '',
+          prod,
+          prodName: prod?.name || r.concept || 'Consumo registrado',
+          qty: Number(r.qty || 0),
+          amount: Number(r.amount || 0),
+          detail: `${r.person || 'Sin nombre'} · ${typeLabel}${r.concept ? ` · ${r.concept}` : ''}`,
+          by: userName(r.by),
+          proofImage: null
+        }
+      })
+    : []
+
+  const allItems = [...invItems, ...creditItems].sort((a, b) => (b.at || '').localeCompare(a.at || ''))
+
+  const countGroup = g => g === 'all' ? allItems.length : allItems.filter(x => x.group === g).length
+  const udsGroup = g => invItems.filter(x => x.group === g).reduce((a, b) => a + b.qty, 0)
+  const creditSum = creditItems.reduce((a, b) => a + (b.amount || 0), 0)
+  const showBuy = site.id === 'el-centro' || countGroup('buy') > 0
+
+  const filtered = allItems.filter(it => {
+    if (filter !== 'all' && it.group !== filter) return false
+    if (!query) return true
+    const hay = `${it.prodName} ${it.label} ${it.detail} ${it.by}`.toLowerCase()
+    return hay.includes(query)
+  })
+
+  const pills = [
+    { id: 'all',    label: `Todos (${countGroup('all')})` },
+    { id: 'in',     label: `Entradas (${countGroup('in')} · ${fmt(udsGroup('in'))} uds)` },
+    { id: 'out',    label: `Salidas (${countGroup('out')} · ${fmt(udsGroup('out'))} uds)` },
+    { id: 'gift',   label: `Cortesías (${countGroup('gift')} · ${fmt(udsGroup('gift'))} uds)` },
+    { id: 'damage', label: `Daños (${countGroup('damage')} · ${fmt(udsGroup('damage'))} uds)` },
+    { id: 'credit', label: `Consumo / Cartera (${countGroup('credit')}${creditSum ? ' · ' + money(creditSum) : ''})` },
+    ...(showBuy ? [{ id: 'buy', label: `Recompras (${countGroup('buy')} · ${fmt(udsGroup('buy'))} uds)` }] : [])
+  ]
+
+  return `
+    <div class="stack">
+      <div class="between">
+        <div>
+          <h1>Resumen de movimientos</h1>
+          <p class="muted small">Historial completo de entradas, salidas, cortesías, daños y consumos registrados en <strong>${esc(site.name)}</strong>.</p>
+        </div>
+        ${myShifts.length > 1 ? `
+          <select id="mov-shift-pick" style="max-width:280px">
+            ${myShifts.map(sh => `<option value="${esc(sh.id)}" ${sh.id === shift?.id ? 'selected' : ''}>${dateShort(sh.date)} · ${sh.status === 'open' ? 'Jornada actual' : 'Cerrada'}</option>`).join('')}
+          </select>` : ''}
+      </div>
+
+      <div class="kpis">
+        <div class="kpi"><span class="k-label">Entradas</span><strong class="k-val ok">+${fmt(udsGroup('in'))} uds</strong><span class="k-sub">${countGroup('in')} movimiento(s)</span></div>
+        <div class="kpi"><span class="k-label">Salidas</span><strong class="k-val warn">−${fmt(udsGroup('out'))} uds</strong><span class="k-sub">${countGroup('out')} envío(s)</span></div>
+        <div class="kpi"><span class="k-label">Cortesías</span><strong class="k-val info">−${fmt(udsGroup('gift'))} uds</strong><span class="k-sub">${countGroup('gift')} registro(s)</span></div>
+        <div class="kpi"><span class="k-label">Daños</span><strong class="k-val bad">−${fmt(udsGroup('damage'))} uds</strong><span class="k-sub">${countGroup('damage')} reporte(s)</span></div>
+        <div class="kpi"><span class="k-label">Consumo / Cartera</span><strong class="k-val">${money(creditSum)}</strong><span class="k-sub">${countGroup('credit')} registro(s)</span></div>
+      </div>
+
+      <div class="panel stack" style="gap:12px">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          ${pills.map(p => `<button type="button" class="btn sm ${filter === p.id ? 'primary' : 'ghost'}" data-mov-filter="${p.id}">${esc(p.label)}</button>`).join('')}
+        </div>
+        <input type="search" id="mov-search" value="${esc(uiState.movQuery || '')}" placeholder="Buscar por producto, persona o motivo…" style="max-width:420px">
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Hora</th>
+                <th>Tipo</th>
+                <th>Producto / Movimiento</th>
+                <th class="right">Cantidad / Valor</th>
+                <th>Detalle / Responsable</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.length ? filtered.map(it => `
+                <tr>
+                  <td class="small muted" style="white-space:nowrap">${it.at ? timeShort(it.at) : '—'}</td>
+                  <td><span class="tag ${it.cls}">${esc(it.label)}</span></td>
+                  <td>
+                    <div class="row" style="gap:8px;flex-wrap:nowrap">
+                      ${it.prod ? productVisual(it.prod, view.categories.indexOf(it.prod.category)) : ''}
+                      <div>
+                        <strong>${esc(it.prodName)}</strong>
+                        <div class="small muted">Registró: ${esc(it.by)}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="right" style="white-space:nowrap">
+                    ${it.amount != null
+                      ? `<strong class="money warn">${money(it.amount)}</strong>${it.qty ? `<div class="small muted">${fmt(it.qty)} uds</div>` : ''}`
+                      : `<strong class="${it.cls}">${it.sign}${fmt(it.qty)} uds</strong>`}
+                  </td>
+                  <td class="small">
+                    <div>${esc(it.detail)}</div>
+                    ${it.proofImage ? `<button type="button" class="btn sm ghost" style="margin-top:4px" data-mov-photo="${esc(it.id)}">📷 Ver foto</button>` : ''}
+                  </td>
+                </tr>`).join('')
+              : `<tr><td colspan="5" class="empty">No hay movimientos registrados${filter !== 'all' || query ? ' con este filtro' : ' en esta jornada'}.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>`
+}
+
+export function bindBarMovementsEvents(ctx) {
+  const { view, uiState, rerender } = ctx
+  const shPick = document.getElementById('mov-shift-pick')
+  if (shPick) shPick.onchange = () => { uiState.movShiftId = shPick.value; rerender() }
+
+  document.querySelectorAll('[data-mov-filter]').forEach(btn => {
+    btn.onclick = () => { uiState.movFilter = btn.dataset.movFilter; rerender() }
+  })
+
+  const search = document.getElementById('mov-search')
+  if (search) {
+    search.oninput = () => {
+      uiState.movQuery = search.value
+      const pos = search.selectionStart
+      rerender()
+      const next = document.getElementById('mov-search')
+      if (next) { next.focus(); try { next.setSelectionRange(pos, pos) } catch {} }
+    }
+  }
+
+  document.querySelectorAll('[data-mov-photo]').forEach(btn => {
+    btn.onclick = () => {
+      const m = (view.moves || []).find(x => x.id === btn.dataset.movPhoto)
+      if (!m?.proofImage) return
+      const prod = view.products.find(p => p.id === m.product)
+      modal(`Foto de soporte · ${prod?.name || 'Movimiento'}`, `
+        <div class="stack">
+          <div class="small muted">${m.at ? timeShort(m.at) : ''} · ${esc(m.note || '')}</div>
+          <img class="proof-img" src="${esc(m.proofImage)}" alt="Foto de soporte">
+        </div>`)
+    }
+  })
+}

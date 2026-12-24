@@ -24,6 +24,7 @@
       renderBoardView, bindBoardEvents,
       renderSheetView, bindSheetEvents,
       renderTransfersView, bindTransfersEvents,
+      renderBarMovementsView, bindBarMovementsEvents,
       renderCashView, bindCashEvents,
       renderSettingsView, bindSettingsEvents
     } from '../shared/views.js'
@@ -53,6 +54,7 @@
         const tabs = [
           { id: 'mi-barra', label: 'Mi Barra', icon: 'layout-dashboard', badge: pendingDeliveries },
           { id: 'caja', label: 'Mi Caja y Cierre', icon: 'wallet' },
+          { id: 'movimientos', label: 'Resumen de movimientos', icon: 'clipboard-list' },
           { id: 'traslados', label: 'Entradas y Salidas', icon: 'arrow-left-right', badge: pendingTransfers },
           { id: 'ajustes', label: 'Configuración', icon: 'settings' }
         ]
@@ -63,6 +65,7 @@
         const content = {
           'mi-barra': () => renderBoardView(ctx) + (isPatiecito ? `<div style="margin-top:22px">${renderPatiecitoMeserosView(ctx)}</div>` : ''),
           hoja: () => renderSheetView(ctx),
+          movimientos: () => renderBarMovementsView(ctx),
           traslados: () => renderTransfersView(ctx),
           caja: () => renderCashView(ctx),
           ajustes: () => renderSettingsView(ctx)
@@ -89,6 +92,7 @@
         const binders = {
           'mi-barra': c => { bindBoardEvents(c); if (isPatiecito) bindPatiecitoMeserosEvents(c) },
           hoja: bindSheetEvents,
+          movimientos: bindBarMovementsEvents,
           traslados: bindTransfersEvents,
           caja: bindCashEvents,
           ajustes: bindSettingsEvents
