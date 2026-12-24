@@ -281,6 +281,22 @@ function normalizeCatalog(state) {
       }
     }
   }
+  // Reparación suave: si una entrega inicial de José quedó registrada como move 'in' con initial=0, pasarla a initial sin duplicar
+  if (Array.isArray(state.moves) && Array.isArray(state.shifts)) {
+    const keptMoves = []
+    for (const m of state.moves) {
+      const isInitDeliveryMove = m.kind === 'in' && typeof m.reason === 'string' && m.reason.startsWith('Entrega inicial')
+      if (isInitDeliveryMove) {
+        const sh = state.shifts.find(s => s.id === m.shift && s.status === 'open')
+        if (sh?.lines?.[m.product]) {
+          sh.lines[m.product].initial = Number(sh.lines[m.product].initial || 0) + Number(m.qty || 0)
+          continue
+        }
+      }
+      keptMoves.push(m)
+    }
+    state.moves = keptMoves
+  }
   return state
 }
 

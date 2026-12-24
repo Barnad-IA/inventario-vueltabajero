@@ -331,9 +331,9 @@ function openConfirmReceiptModal(view, del, rerender) {
 
   dlg.querySelector('#btn-rec-back').onclick = () => dlg.close()
   dlg.querySelector('#btn-rec-confirm').onclick = () => {
-    mutate((raw, { uid, nowIso }) => {
+    mutate((raw, { nowIso }) => {
       const target = raw.deliveries.find(d => d.id === del.id)
-      if (!target) return
+      if (!target || target.status !== 'pending') return
       const hasDiff = target.items.some(it => it.check === 'diff')
       target.status = hasDiff ? 'discrepancy' : 'verified'
       target.verifiedBy = view.me.id
@@ -348,28 +348,26 @@ function openConfirmReceiptModal(view, del, rerender) {
             raw.stock[target.location][it.product].at = nowIso()
           }
           if (openShift) {
-            raw.moves.unshift({
-              id: uid('mv'),
-              location: target.location,
-              product: it.product,
-              shift: openShift.id,
-              kind: 'in',
-              qty,
-              at: nowIso(),
-              user: view.me.id,
-              reason: it.check === 'diff'
-                ? `Entrega inicial verificada con diferencia (José envió ${it.qtySent}, llegaron ${qty}: ${it.note})`
-                : 'Entrega inicial de José verificada ✓'
-            })
-            if (openShift.lines[it.product]?.final != null) {
-              openShift.lines[it.product].final += qty
+            openShift.initialDelivered = true
+            const prod = raw.products.find(p => p.id === it.product)
+            if (!openShift.lines[it.product]) {
+              openShift.lines[it.product] = {
+                initial: 0, final: 0,
+                price: prod?.price || 0, cost: prod?.cost || 0,
+                method: prod?.category === 'Cervezas' ? 'caps' : 'physical',
+                at: nowIso()
+              }
             }
+            // Suma directamente al Inventario Inicial y al stock Actual (sin duplicar movimiento 'in')
+            openShift.lines[it.product].initial = Number(openShift.lines[it.product].initial || 0) + qty
+            openShift.lines[it.product].final = Number(openShift.lines[it.product].final ?? 0) + qty
+            openShift.lines[it.product].at = nowIso()
           }
         }
       }
     })
     dlg.close()
-    toast('Ingreso confirmado y sumado al inventario de tu barra')
+    toast('Ingreso confirmado y sumado al Inventario Inicial de tu barra')
     rerender()
   }
 }
@@ -1052,9 +1050,11 @@ function openCloseBarSummaryModal(view, shift, rerender) {
   const rem = REMIT_LABEL(sm.remittance)
   const negRows = sm.sheet.filter(r => r.issue)
   const pendingIn = (view.transfers || []).filter(t => t.status === 'transit' && t.to === shift.location)
-  const hasBlockers = negRows.length > 0 || pendingIn.length > 0
+  const totalInvActivity = catRows.reduce((a, r) => a + r.before + r.after + Math.abs(r.sold), 0)
+  const hasBlockers = negRows.length > 0 || pendingIn.length > 0 || totalInvActivity === 0
   const dlg = modal(`Confirmar cierre de barra · ${site?.name || shift.location}`, `
     <div class="stack">
+      ${totalInvActivity === 0 ? `<div class="notice bad"><strong>Sin movimientos para cerrar:</strong> Esta barra no tiene inventario inicial ni movimientos registrados todavía.</div>` : ''}
       ${negRows.length ? `<div class="notice bad"><strong>No puedes cerrar todavía:</strong> Hay ${negRows.length} producto(s) con conteo final mayor al disponible (${negRows.map(r => esc(r.name)).slice(0, 3).join(', ')}). Corrige el conteo en <strong>Hoja de Cierre</strong>.</div>` : ''}
       ${pendingIn.length ? `<div class="notice bad"><strong>Traslados sin recibir:</strong> Tienes ${pendingIn.length} traslado(s) en camino hacia tu barra. Confirma que llegaron antes de cerrar para que no salga descuadre.</div>` : ''}
       <div class="notice warn">
@@ -1122,6 +1122,7 @@ export function renderBoardView(ctx) {
     const isSingle = key === prods[0].id
     const catIdx = view.categories.indexOf(prods[0].category)
 
+    const shortDay = shift?.date ? dateShort(shift.date).replace(/\s+de\s+\d{4}$/i, '') : ''
     return `
       <button type="button" class="stock-tile ${st}" data-open-detail="${esc(site.id)}|${esc(key)}">
         <div class="row" style="align-items:center;gap:12px;flex-wrap:nowrap">
@@ -1132,7 +1133,7 @@ export function renderBoardView(ctx) {
               ${isSingle ? `<span class="small muted">${esc(prods[0].size)}</span>` : ''}
             </div>
             <div class="comparison">
-              <span><small>${period === 'open' ? 'Inicial' : 'Vie'}</small><strong>${fmt(initSum)}</strong></span>
+              <span><small>${period === 'open' ? `Inicial${shortDay ? ` · ${shortDay}` : ''}` : `Inicial · ${shortDay}`}</small><strong>${fmt(initSum)}</strong></span>
               ${icon('arrow-right', 20)}
               <span><small>${period === 'open' ? 'Ahora' : 'Cierre'}</small><strong>${fmt(valSum)}</strong></span>
             </div>
@@ -1155,6 +1156,8 @@ export function renderBoardView(ctx) {
         : view.products.filter(p => p.category === filterCat).map(p => p.id)
     const tiles = keys.map(k => renderTile(site, shift, k)).join('')
     const activeBizDate = openShift?.date || businessDateBogota()
+    const totalBarStock = (openShift?.summary?.sheet || []).reduce((a, r) => a + (r.initial || 0) + (r.final || 0) + (r.in || 0) + (r.buy || 0) + (r.transferIn || 0), 0)
+    const hasBarActivity = totalBarStock > 0
 
     return `
       <div class="stack">
@@ -1202,7 +1205,7 @@ export function renderBoardView(ctx) {
 
           <div class="tile-grid-3">${tiles || '<div class="empty full">Sin productos para este filtro</div>'}</div>
 
-          ${openShift ? `
+          ${openShift ? (hasBarActivity ? `
             <div class="closure-cards">
               <div class="closure-card">
                 <div>
@@ -1218,7 +1221,10 @@ export function renderBoardView(ctx) {
                 </div>
                 <button type="button" class="btn danger" id="btn-bar-close-now">Cerrar barra</button>
               </div>
-            </div>` : ''}
+            </div>` : `
+            <div class="notice small">
+              <strong>Sin movimientos todavía:</strong> cuando confirmes inventario inicial o registres entradas en esta barra se habilitarán automáticamente las opciones de cierre.
+            </div>`) : ''}
         </article>
       </div>`
   }
@@ -1597,6 +1603,10 @@ export function renderSheetView(ctx) {
             </tbody>
           </table>
         </div>
+      ` : (s.sheet.reduce((a, r) => a + (r.initial || 0) + (r.total || 0) + (r.final || 0), 0) === 0 ? `
+        <div class="notice warn">
+          <strong>Aún no hay inventario ni movimientos para cerrar:</strong> esta barra está en 0. Cuando recibas inventario inicial o registres una entrada podrás llenar la Hoja de Cierre.
+        </div>
       ` : `
         <div class="between" style="margin-bottom:4px">
           <input type="search" id="sheet-search" class="search-input" placeholder="🔎 Buscar producto (ej: corona, old parr, agua)..." value="${esc(uiState.sheetQuery || '')}">
@@ -1649,7 +1659,7 @@ export function renderSheetView(ctx) {
             </tbody>
           </table>
         </div>
-      `) : '<div class="empty">No hay jornadas registradas para esta barra.</div>'}
+      `)) : '<div class="empty">No hay jornadas registradas para esta barra.</div>'}
     </div>`
 }
 
