@@ -1484,6 +1484,18 @@ export function renderBoardView(ctx) {
       </button>`
   }
 
+  // Ordenar productos con stock/inicial >= 1 primero (los de 0 -> 0 al final)
+  const sortProdsByActivity = (prods, shift, siteId) => {
+    const score = p => {
+      const r = shift?.summary?.sheet?.find(x => x.product === p.id)
+      const entered = (r?.initial ?? 0) + (r?.in ?? 0) + (r?.buy ?? 0) + (r?.transferIn ?? 0)
+      const now = r?.final ?? view.stock[siteId]?.[p.id]?.qty ?? 0
+      const active = (entered > 0 || now > 0) ? 1 : 0
+      return active * 1000000 + Math.max(entered, now)
+    }
+    return [...prods].sort((a, b) => score(b) - score(a))
+  }
+
   // Vista integrada de 3 columnas en computador para Jefe de Barra (Mi Barra)
   if (isBar && view.sites.length === 1) {
     const site = view.sites[0]
@@ -1493,8 +1505,8 @@ export function renderBoardView(ctx) {
     const keys = filterCat === 'all-cat'
       ? view.categories
       : filterCat === 'critical'
-        ? view.products.filter(p => (shift?.summary.sheet.find(x => x.product === p.id)?.final ?? 0) <= p.min).map(p => p.id)
-        : view.products.filter(p => p.category === filterCat).map(p => p.id)
+        ? sortProdsByActivity(view.products.filter(p => p.active && (shift?.summary.sheet.find(x => x.product === p.id)?.final ?? 0) <= p.min), shift, site.id).map(p => p.id)
+        : sortProdsByActivity(view.products.filter(p => p.active && p.category === filterCat), shift, site.id).map(p => p.id)
     const tiles = keys.map(k => renderTile(site, shift, k)).join('')
     const activeBizDate = openShift?.date || businessDateBogota()
     const totalBarStock = (openShift?.summary?.sheet || []).reduce((a, r) => a + (r.initial || 0) + (r.final || 0) + (r.in || 0) + (r.buy || 0) + (r.transferIn || 0), 0)
@@ -1590,12 +1602,13 @@ export function renderBoardView(ctx) {
     const keys = filterCat === 'all-cat'
       ? view.categories
       : filterCat === 'critical'
-        ? view.products.filter(p => {
+        ? sortProdsByActivity(view.products.filter(p => {
+            if (!p.active) return false
             const r = shift?.summary.sheet.find(x => x.product === p.id)
             const val = r?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
             return val <= p.min
-          }).map(p => p.id)
-        : view.products.filter(p => p.category === filterCat).map(p => p.id)
+          }), shift, site.id).map(p => p.id)
+        : sortProdsByActivity(view.products.filter(p => p.active && p.category === filterCat), shift, site.id).map(p => p.id)
 
     const tiles = keys.map(k => renderTile(site, shift, k)).join('')
     const initials = (manager?.name || 'S').split(' ').map(x => x[0]).join('').slice(0, 2)
@@ -1780,7 +1793,13 @@ export function bindBoardEvents(ctx) {
       const period = uiState.period || 'open'
       const shift = view.shifts.find(sh => sh.location === siteId && sh.status === period)
         || view.shifts.find(sh => sh.location === siteId)
-      const rows = (shift?.summary.sheet || []).filter(r => r.category === key || r.product === key)
+      const rows = (shift?.summary.sheet || [])
+        .filter(r => r.category === key || r.product === key)
+        .sort((a, b) => {
+          const sa = ((a.initial + a.in + a.buy + a.transferIn > 0 || (a.final ?? 0) > 0) ? 1000000 : 0) + Math.max(a.total || 0, a.final || 0)
+          const sb = ((b.initial + b.in + b.buy + b.transferIn > 0 || (b.final ?? 0) > 0) ? 1000000 : 0) + Math.max(b.total || 0, b.final || 0)
+          return sb - sa
+        })
       modal(`${site.name} · ${rows.length === 1 ? rows[0].name : key}`, `
         <div class="table-wrap">
           <table>
@@ -1978,7 +1997,14 @@ export function renderSheetView(ctx) {
               </tr>
             </thead>
             <tbody>
-              ${s.sheet.filter(r => !uiState.sheetQuery || r.name.toLowerCase().includes(uiState.sheetQuery.toLowerCase()) || r.category.toLowerCase().includes(uiState.sheetQuery.toLowerCase())).map(r => {
+              ${[...s.sheet]
+                .filter(r => !uiState.sheetQuery || r.name.toLowerCase().includes(uiState.sheetQuery.toLowerCase()) || r.category.toLowerCase().includes(uiState.sheetQuery.toLowerCase()))
+                .sort((a, b) => {
+                  const sa = ((a.initial + a.in + a.buy + a.transferIn > 0 || (a.final ?? 0) > 0) ? 1000000 : 0) + Math.max(a.total || 0, a.final || 0)
+                  const sb = ((b.initial + b.in + b.buy + b.transferIn > 0 || (b.final ?? 0) > 0) ? 1000000 : 0) + Math.max(b.total || 0, b.final || 0)
+                  return sb - sa
+                })
+                .map(r => {
                 const st = stockStatus(r.final, r.min, r.warn)
                 const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
                 const isCaps = r.category === 'Cervezas' && r.method === 'caps'
