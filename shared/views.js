@@ -2286,6 +2286,7 @@ function openCashDetailCapsule(view, shift, kind) {
             </div>
             <div class="small muted">${esc(item.note || 'Saldo pendiente')}</div>
             <div class="small muted">Autorizó: <strong>${esc(item.authorizedBy || '—')}</strong> · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
+            ${item.proofImage ? `<img class="proof-img" style="margin-top:6px;max-height:220px" src="${esc(item.proofImage)}" alt="Foto soporte cartera">` : ''}
           </div>`).join('') : '<div class="empty">No hay cuentas por cobrar en esta jornada.</div>'}
       </div>`)
   } else if (kind === 'transfers') {
