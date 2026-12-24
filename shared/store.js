@@ -125,7 +125,7 @@ const SEED_PRODUCTS = [
   // LICORES - TEQUILA (3)
   ['vb-18', 'José Cuervo Tradicional',  'Tequila',     'Licores',    270000, 92000,   1,  3, 12, '18_tequila_jose_cuervo_tradicional.png'],
   ['vb-19', 'Don Julio Reposado',       'Tequila',     'Licores',    650000,185000,   1,  2,  6, '19_tequila_don_julio_reposado.png'],
-  ['vb-43', 'Don Julio 70',             'Tequila',     'Licores',    750000,230000,   1,  2,  6, '19_tequila_don_julio_reposado.png'],
+  ['vb-43', 'Don Julio 70',             'Tequila',     'Licores',    750000,230000,   1,  2,  6, '43_tequila_don_julio_70.png'],
 
   // LICORES - VODKA (4)
   ['vb-20', 'Smirnoff Ice',             'Vodka',       'Licores',     20000,  5500,   4, 10, 24, '21_smirnoff_ice.png'],
@@ -260,12 +260,13 @@ function normalizeCatalog(state) {
     if (p.id === 'vb-1' && p.name.includes('x4')) p.name = 'Águila Light'
     if (p.id === 'vb-2' && p.name.includes('x4')) p.name = 'Águila Original'
     if (p.id === 'vb-6') p.active = false
+    if (p.id === 'vb-43') p.image = '43_tequila_don_julio_70.png'
   }
   if (!state.products.some(p => p.id === 'vb-43')) {
     const dj70 = {
       id: 'vb-43', code: 'VB-043', name: 'Don Julio 70', size: 'Tequila', subcat: 'Tequila',
       category: 'Licores', price: 750000, cost: 230000, min: 1, warn: 2, box: 6,
-      image: '19_tequila_don_julio_reposado.png', active: true
+      image: '43_tequila_don_julio_70.png', active: true
     }
     const idx19 = state.products.findIndex(p => p.id === 'vb-19')
     if (idx19 >= 0) state.products.splice(idx19 + 1, 0, dj70)

@@ -738,7 +738,7 @@ tr.clickable-row:hover { background: rgba(56, 189, 248, .08); }
 /* Prominent novelty action bar in Mi Barra */
 .novelty-bar {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 .novelty-btn {

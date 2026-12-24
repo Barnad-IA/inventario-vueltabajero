@@ -475,6 +475,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
             <option value="buy" ${currentKind === 'buy' ? 'selected' : ''}>Recompra</option>
             <option value="damage" ${currentKind === 'damage' ? 'selected' : ''}>Daño</option>
             <option value="gift" ${currentKind === 'gift' ? 'selected' : ''}>Cortesía</option>
+            <option value="in" ${currentKind === 'in' ? 'selected' : ''}>Entrada adicional</option>
           </select>
         </label>`
     const reasonRequired = currentKind !== 'damage'
@@ -1191,6 +1192,7 @@ export function renderBoardView(ctx) {
             <div class="stack" style="gap:8px">
               <div class="eyebrow">Novedades de la noche (uso rápido)</div>
               <div class="novelty-bar">
+                <button type="button" class="novelty-btn" data-quick-move="in"><span>Entrada</span><small>Producto que llegó</small></button>
                 <button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span><small>Compra emergencia</small></button>
                 <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span><small>Botella rota</small></button>
                 <button type="button" class="novelty-btn" data-quick-move="gift"><span>Cortesía</span><small>Obsequio autorizado</small></button>
