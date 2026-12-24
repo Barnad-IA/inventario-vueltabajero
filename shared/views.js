@@ -460,6 +460,15 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
         </label>
         <div class="notice full small">La recompra suma al inventario con <strong>costo independiente</strong> (no altera el costo estándar del catálogo) y se refleja automáticamente en el cuadre de caja.</div>`
     }
+    if (k === 'in') {
+      return `
+        <label class="field">¿Quién entregó la mercancía?
+          <input name="deliveredBy" placeholder="Ej: José / Bodeguero / Proveedor" required>
+        </label>
+        <label class="field">¿Quién autorizó?
+          <input name="authorizedBy" placeholder="Ej: José / Dayana Torres" required>
+        </label>`
+    }
     return ''
   }
 
@@ -476,7 +485,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
             <option value="in" ${currentKind === 'in' ? 'selected' : ''}>Entrada adicional</option>
           </select>
         </label>`
-    const reasonRequired = currentKind !== 'damage'
+    const reasonRequired = currentKind !== 'damage' && currentKind !== 'in'
     return `
       <form id="quick-move-form" class="stack">
         <div class="grid2">
@@ -514,7 +523,19 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       if (!parsed.ok || parsed.value < 1) return toast('Ingresa un número entero positivo (1 o mayor).', true)
       const kind = locked ? presetKind : String(fd.get('kind'))
       const prodId = String(fd.get('product'))
-      const reason = String(fd.get('reason') || '').trim() || (kind === 'damage' ? 'Daño reportado con foto' : 'Novedad en turno')
+      let deliveredBy = null
+      let authorizedBy = null
+      if (kind === 'in') {
+        deliveredBy = String(fd.get('deliveredBy') || '').trim()
+        authorizedBy = String(fd.get('authorizedBy') || '').trim()
+        if (!deliveredBy || !authorizedBy) {
+          return toast('Debes indicar quién entregó y quién autorizó la mercancía.', true)
+        }
+      }
+      const rawReason = String(fd.get('reason') || '').trim()
+      const reason = kind === 'in'
+        ? `Entregó: ${deliveredBy} · Autorizó: ${authorizedBy}${rawReason ? ` · ${rawReason}` : ''}`
+        : rawReason || (kind === 'damage' ? 'Daño reportado con foto' : 'Novedad en turno')
 
       let proofUrl = null
       if (kind === 'damage') {
@@ -556,6 +577,8 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
           qty: parsed.value,
           unitCost,
           totalCost,
+          deliveredBy,
+          authorizedBy,
           proofImage: proofUrl,
           at: nowIso(),
           user: view.me.id,
