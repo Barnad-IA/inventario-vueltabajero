@@ -472,6 +472,19 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
         </label>
         <div class="notice full small">La recompra suma al inventario con <strong>costo independiente</strong> (no altera el costo estándar del catálogo) y se refleja automáticamente en el cuadre de caja.</div>`
     }
+    if (k === 'gift') {
+      return `
+        <label class="field">¿Quién autoriza la cortesía?
+          <input name="giftAuthBy" id="gift-auth-input" placeholder="Ej: Dayana Torres / José" required>
+        </label>
+        <label class="field">
+          <div class="between" style="gap:6px">
+            <span>¿Quién retira la cortesía?</span>
+            <button type="button" class="btn sm ghost" id="btn-same-person" style="padding:2px 8px;min-height:24px;font-size:.72rem">= Misma persona</button>
+          </div>
+          <input name="giftPickedBy" id="gift-picked-input" placeholder="Ej: Nombre de quien la recoge" required>
+        </label>`
+    }
     if (k === 'in') {
       return `
         <label class="field">¿Quién entregó la mercancía?
@@ -497,7 +510,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
             <option value="in" ${currentKind === 'in' ? 'selected' : ''}>Entrada desde Bodega</option>
           </select>
         </label>`
-    const reasonRequired = currentKind !== 'damage' && currentKind !== 'in'
+    const reasonRequired = currentKind !== 'damage' && currentKind !== 'in' && currentKind !== 'gift'
     return `
       <form id="quick-move-form" class="stack">
         <div class="grid2">
@@ -534,6 +547,18 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
         if (currentKind === 'damage') mountQm()
       }
     }
+    const sameBtn = dlg.querySelector('#btn-same-person')
+    if (sameBtn) {
+      sameBtn.onclick = () => {
+        const authEl = dlg.querySelector('#gift-auth-input')
+        const pickEl = dlg.querySelector('#gift-picked-input')
+        if (authEl && pickEl) {
+          if (authEl.value.trim()) pickEl.value = authEl.value.trim()
+          else if (pickEl.value.trim()) authEl.value = pickEl.value.trim()
+          else toast('Escribe primero el nombre de quien autoriza.', true)
+        }
+      }
+    }
     dlg.querySelector('#quick-move-form').onsubmit = async e => {
       e.preventDefault()
       const form = e.currentTarget
@@ -551,6 +576,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
 
       let deliveredBy = null
       let authorizedBy = null
+      let pickedUpBy = null
       if (kind === 'in') {
         deliveredBy = String(fd.get('deliveredBy') || '').trim()
         authorizedBy = String(fd.get('authorizedBy') || '').trim()
@@ -558,12 +584,21 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
           return toast('Debes indicar quién entregó y quién autorizó la mercancía.', true)
         }
       }
+      if (kind === 'gift') {
+        authorizedBy = String(fd.get('giftAuthBy') || '').trim()
+        pickedUpBy = String(fd.get('giftPickedBy') || '').trim()
+        if (!authorizedBy || !pickedUpBy) {
+          return toast('Debes indicar quién autoriza y quién retira la cortesía.', true)
+        }
+      }
       const rawReason = String(fd.get('reason') || '').trim()
       const reason = kind === 'in'
         ? `Bodega · Entregó: ${deliveredBy} · Autorizó: ${authorizedBy}${rawReason ? ` · ${rawReason}` : ''}`
-        : isLiquorDamage
-          ? `Daño licor → Cuenta por cobrar a ${debtor}${rawReason ? ` · ${rawReason}` : ''}`
-          : rawReason || (kind === 'damage' ? 'Daño reportado en barra' : 'Novedad en turno')
+        : kind === 'gift'
+          ? `Autorizó: ${authorizedBy} · Retiró: ${pickedUpBy}${rawReason ? ` · ${rawReason}` : ''}`
+          : isLiquorDamage
+            ? `Daño licor → Cuenta por cobrar a ${debtor}${rawReason ? ` · ${rawReason}` : ''}`
+            : rawReason || (kind === 'damage' ? 'Daño reportado en barra' : 'Novedad en turno')
 
       let proofUrl = null
       if (kind === 'damage') {
@@ -641,6 +676,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
           totalCost,
           deliveredBy,
           authorizedBy,
+          pickedUpBy,
           proofImage: proofUrl,
           at: nowIso(),
           user: view.me.id,
