@@ -27,6 +27,7 @@
       renderCashView, bindCashEvents,
       renderSettingsView, bindSettingsEvents
     } from '../shared/views.js'
+    import { renderPatiecitoMeserosView, bindPatiecitoMeserosEvents } from '../shared/patiecito-meseros.js'
 
     const profile = await requireAuth('bar')
     if (profile) {
@@ -48,9 +49,11 @@
         const site = view.sites[0]
         const pendingDeliveries = (view.deliveries || []).filter(d => d.status === 'pending').length
         const pendingTransfers = view.transfers.filter(t => t.status === 'transit' || (t.status === 'requested' && t.to !== site?.id)).length
+        const isPatiecito = site?.id === 'el-patiecito'
         const tabs = [
           { id: 'mi-barra', label: 'Mi Barra', icon: 'layout-dashboard', badge: pendingDeliveries },
           { id: 'caja', label: 'Mi Caja y Cierre', icon: 'wallet' },
+          ...(isPatiecito ? [{ id: 'meseros', label: 'Control Meseros', icon: 'clipboard-list' }] : []),
           { id: 'traslados', label: 'Entradas y Salidas', icon: 'arrow-left-right', badge: pendingTransfers },
           { id: 'ajustes', label: 'Configuración', icon: 'settings' }
         ]
@@ -61,6 +64,7 @@
         const content = {
           'mi-barra': () => renderBoardView(ctx),
           hoja: () => renderSheetView(ctx),
+          meseros: () => renderPatiecitoMeserosView(ctx),
           traslados: () => renderTransfersView(ctx),
           caja: () => renderCashView(ctx),
           ajustes: () => renderSettingsView(ctx)
@@ -87,6 +91,7 @@
         const binders = {
           'mi-barra': bindBoardEvents,
           hoja: bindSheetEvents,
+          meseros: bindPatiecitoMeserosEvents,
           traslados: bindTransfersEvents,
           caja: bindCashEvents,
           ajustes: bindSettingsEvents

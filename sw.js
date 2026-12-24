@@ -2,7 +2,7 @@
    Service Worker — Inventario Grupo Vueltabajero (PWA + Offline + Push)
    ===================================================================== */
 
-const CACHE_NAME = 'vb-inv-v23'
+const CACHE_NAME = 'vb-inv-v24'
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -17,6 +17,7 @@ const CORE_ASSETS = [
   '/shared/store.js',
   '/shared/ui.js',
   '/shared/views.js',
+  '/shared/patiecito-meseros.js',
   '/shared/notifications.js',
   '/assets/icons.svg',
   '/assets/montserrat.woff2',
