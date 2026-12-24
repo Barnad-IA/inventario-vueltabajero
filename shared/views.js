@@ -9,7 +9,7 @@
    ===================================================================== */
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
-import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest, getLiveBarQty } from './store.js'
+import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest, getLiveBarQty, getLatestShift } from './store.js'
 import { uploadProofToStorage, logout } from './auth.js'
 import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission, isStandalone, triggerInstallPWA } from './notifications.js'
 
@@ -1037,30 +1037,39 @@ function confirmReceiveTransfer(view, trId, rerender) {
     </div>`)
   dlg.querySelector('#btn-recv-no').onclick = () => dlg.close()
   dlg.querySelector('#btn-recv-yes').onclick = () => {
+    let recvErr = ''
     mutate((raw, { uid, nowIso }) => {
       const target = raw.transfers.find(x => x.id === trId)
       if (!target || target.status !== 'transit') return
+      const openSh = raw.shifts.find(sh => sh.location === target.to && sh.status === 'open')
+      if (!openSh) {
+        recvErr = 'No hay una jornada abierta en esta barra para recibir el traslado.'
+        return
+      }
       target.status = 'received'
       target.receivedBy = view.me.id
       target.receivedAt = nowIso()
-      const openSh = raw.shifts.find(sh => sh.location === target.to && sh.status === 'open')
-      if (openSh) {
-        raw.moves.unshift({
-          id: uid('mv'),
-          location: target.to,
-          product: target.product,
-          shift: openSh.id,
-          kind: 'transferIn',
-          qty: target.qty,
-          at: nowIso(),
-          user: view.me.id,
-          reason: `Traslado recibido de ${target.from} (${target.id})`
-        })
-        if (openSh.lines[target.product]?.final != null) openSh.lines[target.product].final += target.qty
-      }
+      raw.moves.unshift({
+        id: uid('mv'),
+        location: target.to,
+        product: target.product,
+        shift: openSh.id,
+        kind: 'transferIn',
+        qty: target.qty,
+        at: nowIso(),
+        user: view.me.id,
+        reason: `Traslado recibido de ${target.from} (${target.id})`
+      })
+      if (openSh.lines[target.product]?.final != null) openSh.lines[target.product].final += target.qty
+      // F08: actualizar también raw.stock en destino para mantener valoración contable exacta
+      raw.stock[target.to] ??= {}
+      raw.stock[target.to][target.product] ??= { qty: 0, at: nowIso() }
+      raw.stock[target.to][target.product].qty = Math.max(0, Number(raw.stock[target.to][target.product].qty || 0)) + target.qty
+      raw.stock[target.to][target.product].at = nowIso()
     })
     dlg.close()
-    toast('Traslado confirmado y sumado a tu barra')
+    if (recvErr) return toast(recvErr, true)
+    toast('Traslado confirmado y sumado al inventario de tu barra')
     rerender()
   }
 }
@@ -1140,7 +1149,8 @@ function openStartClosingModal(site, shift, onProceed) {
   const draft = {
     cashCounted: String(shift.cash?.cashCounted || 0),
     voucher: String(shift.cash?.voucher || 0),
-    remitAmount: String(shift.cash?.remittance?.amount || shift.summary?.transfersTotal || 0),
+    transfersReceived: String(shift.summary?.transfersTotal || 0),
+    remitAmount: String(shift.cash?.remittance?.declared ? shift.cash.remittance.amount : (shift.summary?.transferBalanceDue || shift.summary?.transfersTotal || 0)),
     remitRef: shift.cash?.remittance?.reference || ''
   }
 
@@ -1172,16 +1182,19 @@ function openStartClosingModal(site, shift, onProceed) {
       <form id="wiz-form" class="stack">
         ${renderStepsBar(2)}
         <div class="notice info">
-          <strong>Paso 2 · Transferencias totales + Foto:</strong> ingresa el total de transferencias recibidas en esta jornada y adjunta la foto del comprobante enviado a Dayana.
+          <strong>Paso 2 · Transferencias recibidas vs. Giro a Dayana:</strong> separa lo que pagaron los clientes a tu cuenta de lo que giraste a Dayana (si pagaste algún gasto desde la cuenta, el giro será menor).
         </div>
         <div class="grid2">
-          <label class="field">📲 Total Transferencias (COP)
+          <label class="field">📲 Total Transferencias recibidas (COP)
+            <input name="transfersReceived" type="text" inputmode="numeric" value="${esc(draft.transfersReceived)}" required>
+          </label>
+          <label class="field">💸 Monto girado a Dayana (COP)
             <input name="remitAmount" type="text" inputmode="numeric" value="${esc(draft.remitAmount)}" required>
           </label>
-          <label class="field">Referencia bancaria (opcional)
+          <label class="field full">Referencia bancaria del giro (opcional)
             <input name="remitRef" value="${esc(draft.remitRef)}" placeholder="Ej: NEQUI-001">
           </label>
-          <label class="field full">📸 Foto obligatoria del comprobante de transferencia${shift.cash?.remittance?.proofImage ? ' (ya cargada ✓ · puedes reemplazarla)' : ''}
+          <label class="field full">📸 Foto obligatoria del comprobante de giro${shift.cash?.remittance?.proofImage ? ' (ya cargada ✓ · puedes reemplazarla)' : ''}
             <input name="remitProof" type="file" accept="image/*" capture="environment">
           </label>
         </div>
@@ -1230,8 +1243,10 @@ function openStartClosingModal(site, shift, onProceed) {
         step = 2
         mountWiz()
       } else if (step === 2) {
+        const pTr = parseStrictQty(fd.get('transfersReceived'))
         const pRem = parseStrictQty(fd.get('remitAmount'))
-        if (!pRem.ok) return toast('Ingresa un monto válido de transferencias (sin negativos ni letras).', true)
+        if (!pTr.ok || !pRem.ok) return toast('Ingresa montos válidos (enteros positivos o 0, sin negativos ni letras).', true)
+        draft.transfersReceived = String(pTr.value)
         draft.remitAmount = String(pRem.value)
         draft.remitRef = String(fd.get('remitRef') || '').trim()
         const file = form.remitProof?.files?.[0]
@@ -1248,13 +1263,29 @@ function openStartClosingModal(site, shift, onProceed) {
         mutate((raw, { uid, nowIso }) => {
           const sh = raw.shifts.find(x => x.id === shift.id)
           if (!sh) return
-          if (pRem.value > 0) {
-            sh.cash.transfers = [{
-              id: uid('tr'),
-              time: timeShort(nowIso()),
-              reference: draft.remitRef || `CIERRE-${site.id.slice(0, 3).toUpperCase()}`,
-              amount: pRem.value
-            }]
+          // F01 & F02: conservar cobros recibidos y giro enviado por separado, y permitir corregir a 0
+          if (pTr.value === 0) {
+            sh.cash.transfers = []
+          } else {
+            const existingSum = (sh.cash.transfers || []).reduce((a, x) => a + Number(x.amount || 0), 0)
+            if (existingSum !== pTr.value) {
+              sh.cash.transfers = [{
+                id: uid('tr'),
+                time: timeShort(nowIso()),
+                reference: draft.remitRef || `CIERRE-${site.id.slice(0, 3).toUpperCase()}`,
+                amount: pTr.value
+              }]
+            }
+          }
+          if (pRem.value === 0) {
+            sh.cash.remittance = {
+              ...sh.cash.remittance,
+              declared: false,
+              amount: 0,
+              reference: '',
+              declaredAt: null
+            }
+          } else {
             sh.cash.remittance = {
               ...sh.cash.remittance,
               declared: true,
@@ -1312,12 +1343,16 @@ function openCloseBarSummaryModal(view, shift, rerender) {
   })
   const rem = REMIT_LABEL(sm.remittance)
   const negRows = sm.sheet.filter(r => r.issue)
+  const emptyRows = sm.sheet.filter(r => r.total > 0 && r.final == null)
   const pendingIn = (view.transfers || []).filter(t => t.status === 'transit' && t.to === shift.location)
   const totalInvActivity = catRows.reduce((a, r) => a + r.before + r.after + Math.abs(r.sold), 0)
-  const hasBlockers = negRows.length > 0 || pendingIn.length > 0 || totalInvActivity === 0
+  const missingWizard = !shift.cash?.closureRegistered
+  const hasBlockers = negRows.length > 0 || emptyRows.length > 0 || pendingIn.length > 0 || totalInvActivity === 0 || missingWizard
   const dlg = modal(`Confirmar cierre de barra · ${site?.name || shift.location}`, `
     <div class="stack">
       ${totalInvActivity === 0 ? `<div class="notice bad"><strong>Sin movimientos para cerrar:</strong> Esta barra no tiene inventario inicial ni movimientos registrados todavía.</div>` : ''}
+      ${missingWizard ? `<div class="notice bad"><strong>Completa primero el Cierre Guiado:</strong> Pulsa <strong>Hacer cierre</strong> en <em>Mi Barra</em> para registrar Efectivo, Transferencias (con foto), Datáfono (con foto) y conteo de productos antes de cerrar definitivamente.</div>` : ''}
+      ${emptyRows.length ? `<div class="notice bad"><strong>Productos sin contar (${emptyRows.length}):</strong> ${emptyRows.map(r => esc(r.name)).slice(0, 4).join(', ')}. Anota el conteo final (o 0 si se acabó) en <strong>Hoja de Cierre</strong>.</div>` : ''}
       ${negRows.length ? `<div class="notice bad"><strong>No puedes cerrar todavía:</strong> Hay ${negRows.length} producto(s) con conteo final mayor al disponible (${negRows.map(r => esc(r.name)).slice(0, 3).join(', ')}). Corrige el conteo en <strong>Hoja de Cierre</strong>.</div>` : ''}
       ${pendingIn.length ? `<div class="notice bad"><strong>Traslados sin recibir:</strong> Tienes ${pendingIn.length} traslado(s) en camino hacia tu barra. Confirma que llegaron antes de cerrar para que no salga descuadre.</div>` : ''}
       <div class="notice warn">
@@ -1412,8 +1447,8 @@ export function renderBoardView(ctx) {
   if (isBar && view.sites.length === 1) {
     const site = view.sites[0]
     const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
-    const shift = period === 'open' ? (openShift || view.shifts.find(sh => sh.location === site.id))
-      : (view.shifts.find(sh => sh.location === site.id && sh.status === 'closed') || openShift)
+    const shift = period === 'open' ? (openShift || getLatestShift(view.shifts, site.id))
+      : (getLatestShift(view.shifts, site.id, 'closed') || openShift)
     const keys = filterCat === 'all-cat'
       ? view.categories
       : filterCat === 'critical'
@@ -1507,7 +1542,7 @@ export function renderBoardView(ctx) {
 
   const columns = view.sites.map(site => {
     const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
-    const closedShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'closed')
+    const closedShift = getLatestShift(view.shifts, site.id, 'closed')
     const shift = period === 'open' ? (openShift || closedShift) : (closedShift || openShift)
     const manager = view.users.find(u => u.id === shift?.user)
     const needsInitial = isAdmin && openShift && !openShift.initialDelivered
@@ -1764,7 +1799,7 @@ export function renderSheetView(ctx) {
   // Para José (Admin), mostrar primero las 4 sedes para elegir qué cierre revisar
   if (isAdmin && !uiState.auditSelected) {
     const cards = view.sites.map(site => {
-      const closedShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'closed')
+      const closedShift = getLatestShift(view.shifts, site.id, 'closed')
       const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
       const target = closedShift || openShift
       const manager = view.users.find(u => u.id === target?.user)
@@ -1804,8 +1839,8 @@ export function renderSheetView(ctx) {
   const locShifts = view.shifts.filter(sh => sh.location === uiState.location)
   if (!uiState.shiftId || !locShifts.some(sh => sh.id === uiState.shiftId)) {
     uiState.shiftId = (isAdmin
-      ? (locShifts.find(sh => sh.status === 'closed') || locShifts[0])
-      : (locShifts.find(sh => sh.status === 'open') || locShifts[0])
+      ? (getLatestShift(view.shifts, uiState.location, 'closed') || locShifts[locShifts.length - 1])
+      : (locShifts.find(sh => sh.status === 'open') || locShifts[locShifts.length - 1])
     )?.id
   }
   const shift = locShifts.find(sh => sh.id === uiState.shiftId)
@@ -1905,14 +1940,17 @@ export function renderSheetView(ctx) {
               ${s.sheet.filter(r => !uiState.sheetQuery || r.name.toLowerCase().includes(uiState.sheetQuery.toLowerCase()) || r.category.toLowerCase().includes(uiState.sheetQuery.toLowerCase())).map(r => {
                 const st = stockStatus(r.final, r.min, r.warn)
                 const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
+                const isCaps = r.category === 'Cervezas' && r.method === 'caps'
+                const displayVal = isCaps ? (r.sold ?? '') : (r.final ?? '')
                 return `<tr>
                   <td>
                     <div class="verify-item-head">
                       ${productVisual(r, view.categories.indexOf(r.category))}
                       <div>
                         <strong>${esc(r.name)}</strong>
-                        <div class="small muted">${esc(r.category)}</div>
+                        <div class="small muted">${isCaps ? `Tapitas vendidas → Quedan <strong style="color:#fff">${fmt(r.final)}</strong> de ${fmt(r.total)}` : `${esc(r.category)} · Disp: ${fmt(r.total)}`}</div>
                         ${r.issue ? `<div class="small bad">Supera disponible (${fmt(r.total)} uds)</div>` : ''}
+                        ${r.total > 0 && r.final == null ? `<div class="small warn">Pendiente de contar</div>` : ''}
                       </div>
                     </div>
                   </td>
@@ -1920,7 +1958,7 @@ export function renderSheetView(ctx) {
                     ${editable
                       ? `<div class="stepper">
                           <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|-1" aria-label="Restar 1">−</button>
-                          <input type="text" inputmode="numeric" class="inline-num ${r.issue ? 'input-invalid' : ''}" data-final-prod="${esc(r.product)}" value="${r.final ?? ''}">
+                          <input type="text" inputmode="numeric" class="inline-num ${r.issue ? 'input-invalid' : ''}" data-final-prod="${esc(r.product)}" data-is-caps="${isCaps ? '1' : '0'}" value="${displayVal}" placeholder="${isCaps ? 'Tap.' : 'Final'}">
                           <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|1" aria-label="Sumar 1">+</button>
                         </div>`
                       : `<strong class="${cls}">${fmt(r.final)}</strong>`}
@@ -1966,6 +2004,10 @@ export function bindSheetEvents(ctx) {
   if (sheetFinish) {
     sheetFinish.onclick = () => {
       const curShift = view.shifts.find(sh => sh.id === uiState.shiftId)
+      const empties = (curShift?.summary?.sheet || []).filter(r => r.total > 0 && r.final == null)
+      if (empties.length) {
+        return toast(`Falta contar: ${empties.map(r => r.name).slice(0, 3).join(', ')}. Escribe el conteo final (o 0 si se acabó).`, true)
+      }
       const negs = (curShift?.summary?.sheet || []).filter(r => r.issue)
       if (negs.length) {
         return toast(`Corrige antes de seguir: ${negs.map(r => r.name).slice(0, 3).join(', ')} tiene(n) conteo final mayor al disponible.`, true)
@@ -2027,10 +2069,20 @@ export function bindSheetEvents(ctx) {
       const [prodId, deltaStr] = btn.dataset.stepProd.split('|')
       const delta = parseInt(deltaStr, 10)
       const shift = view.shifts.find(x => x.id === uiState.shiftId)
-      const cur = Number(shift?.lines[prodId]?.final ?? 0)
-      const next = Math.max(0, cur + delta)
+      const row = shift?.summary?.sheet?.find(r => r.product === prodId)
+      const isCaps = row?.category === 'Cervezas' && row?.method === 'caps'
+      let nextFinal
+      if (isCaps) {
+        // En Tapitas, sumar +1 tapita vendida resta 1 al inventario final automáticamente
+        const curCaps = Number(row.sold ?? 0)
+        const nextCaps = Math.max(0, Math.min(row.total, curCaps + delta))
+        nextFinal = Math.max(0, row.total - nextCaps)
+      } else {
+        const cur = Number(shift?.lines[prodId]?.final ?? 0)
+        nextFinal = Math.max(0, cur + delta)
+      }
       haptic(20)
-      updateFinalQty(prodId, next)
+      updateFinalQty(prodId, nextFinal)
       rerender()
     }
   })
@@ -2043,8 +2095,21 @@ export function bindSheetEvents(ctx) {
         return toast('Dato inválido: solo se permiten números enteros positivos (0 o mayor). No uses negativos ni letras.', true)
       }
       inp.classList.remove('input-invalid')
-      const val = parsed.empty ? null : parsed.value
-      updateFinalQty(inp.dataset.finalProd, val)
+      const isCaps = inp.dataset.isCaps === '1'
+      if (parsed.empty) {
+        updateFinalQty(inp.dataset.finalProd, null)
+      } else if (isCaps) {
+        const shift = view.shifts.find(x => x.id === uiState.shiftId)
+        const row = shift?.summary?.sheet?.find(r => r.product === inp.dataset.finalProd)
+        const totalAvail = Number(row?.total || 0)
+        if (parsed.value > totalAvail) {
+          inp.classList.add('input-invalid')
+          return toast(`No puedes registrar ${parsed.value} tapitas si solo había ${totalAvail} disponibles.`, true)
+        }
+        updateFinalQty(inp.dataset.finalProd, totalAvail - parsed.value)
+      } else {
+        updateFinalQty(inp.dataset.finalProd, parsed.value)
+      }
       toast('Conteo de cierre actualizado')
       rerender()
     }
@@ -2319,7 +2384,10 @@ export function renderCashView(ctx) {
   }
   const locShifts = view.shifts.filter(sh => sh.location === uiState.location)
   if (!uiState.shiftId || !locShifts.some(sh => sh.id === uiState.shiftId)) {
-    uiState.shiftId = (locShifts.find(sh => sh.status === 'closed') || locShifts[0])?.id
+    uiState.shiftId = (view.role === 'bar'
+      ? (locShifts.find(sh => sh.status === 'open') || locShifts[locShifts.length - 1])
+      : (getLatestShift(view.shifts, uiState.location, 'closed') || locShifts[locShifts.length - 1])
+    )?.id
   }
   const shift = locShifts.find(sh => sh.id === uiState.shiftId)
   const s = shift?.summary

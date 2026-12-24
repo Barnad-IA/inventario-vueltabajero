@@ -311,22 +311,28 @@ export function loadRawState() {
     }
   } catch (_) {}
   const seeded = createSeedState()
-  saveRawState(seeded)
+  // En dispositivo nuevo solo guardar localmente (NO subir a Supabase automáticamente hasta leer nube — fix F12)
+  localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(seeded))
   return seeded
 }
 
 async function supaRpc(fn, body = {}) {
   const { url, anonKey } = INV_CONFIG.supabase
-  if (INV_CONFIG.mode !== 'supabase' || !url || !anonKey) return null
+  if (INV_CONFIG.mode !== 'supabase' || !url || !anonKey) return { ok: false, data: null }
   const token = await getValidAccessToken()
-  if (!token) return null
-  const r = await fetch(`${url}/rest/v1/rpc/${fn}`, {
-    method: 'POST',
-    headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  })
-  if (!r.ok) return null
-  return r.json().catch(() => null)
+  if (!token) return { ok: false, data: null }
+  try {
+    const r = await fetch(`${url}/rest/v1/rpc/${fn}`, {
+      method: 'POST',
+      headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+    if (!r.ok) return { ok: false, data: null }
+    const data = await r.json().catch(() => null)
+    return { ok: true, data }
+  } catch {
+    return { ok: false, data: null }
+  }
 }
 
 const PENDING_SYNC_KEY = 'vb_inv_pending_sync'
@@ -341,8 +347,8 @@ export function flushPendingSync() {
   if (!hasPendingOfflineSync()) return Promise.resolve(false)
   const local = loadRawState()
   return supaRpc('save_live_state', { p_payload: local }).then(res => {
-    if (res !== null) localStorage.removeItem(PENDING_SYNC_KEY)
-    return res !== null
+    if (res.ok) localStorage.removeItem(PENDING_SYNC_KEY)
+    return res.ok
   }).catch(() => false)
 }
 
@@ -355,7 +361,10 @@ export function syncFromSupabase(onUpdated) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(false)
   // Si hay cambios guardados sin internet, subirlos primero para no perderlos
   const pushFirst = hasPendingOfflineSync() ? flushPendingSync() : Promise.resolve(false)
-  return pushFirst.then(() => supaRpc('get_live_state')).then(remote => {
+  return pushFirst.then(() => supaRpc('get_live_state')).then(res => {
+    // F12: ante error HTTP o fallo de red, CERO escrituras automáticas (nunca sobrescribir la nube)
+    if (!res.ok) return false
+    const remote = res.data
     if (remote && remote.version === 8 && remote.products && remote.shifts) {
       checkBroadcastAlert(remote)
       const local = loadRawState()
@@ -364,9 +373,6 @@ export function syncFromSupabase(onUpdated) {
         onUpdated?.()
         return true
       }
-    } else if (!remote) {
-      // Primera vez en la nube: subir semilla inicial
-      supaRpc('save_live_state', { p_payload: loadRawState() }).catch(() => {})
     }
     return false
   }).catch(() => false)
@@ -381,7 +387,7 @@ export function saveRawState(state) {
     syncTimer = setTimeout(() => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return
       supaRpc('save_live_state', { p_payload: state }).then(res => {
-        if (res !== null) localStorage.removeItem(PENDING_SYNC_KEY)
+        if (res.ok) localStorage.removeItem(PENDING_SYNC_KEY)
       }).catch(() => {})
     }, 250)
   }
@@ -510,7 +516,12 @@ export function computeSummary(state, shift, includeCost = true) {
   const costSold = includeCost ? sheet.reduce((a, r) => a + (r.costTotal || 0), 0) : null
   const c = shift.cash || {}
   const discounts = (c.discounts || []).reduce((a, x) => a + Number(x.amount || 0), 0)
-  const payroll = (c.payroll || []).reduce((a, x) => a + Number(x.amount || 0), 0)
+  const payrollItems = c.payroll || []
+  const payroll = payrollItems.reduce((a, x) => a + Number(x.amount || 0), 0)
+  // F04: distinguir nómina pagada desde cuenta barra vs efectivo en caja
+  const isAccPay = x => /transfer|cuenta|nequi|banco/i.test(String(x.method || ''))
+  const payrollAcc = payrollItems.filter(isAccPay).reduce((a, x) => a + Number(x.amount || 0), 0)
+  const payrollCash = payroll - payrollAcc
   const receivables = (c.receivables || []).reduce((a, x) => a + Number(x.amount || 0), 0)
   const recomprasCash = (c.recompras || []).filter(x => x.source === 'cash').reduce((a, x) => a + Number(x.amount || 0), 0)
   const recomprasAcc = (c.recompras || []).filter(x => x.source === 'account').reduce((a, x) => a + Number(x.amount || 0), 0)
@@ -520,9 +531,11 @@ export function computeSummary(state, shift, includeCost = true) {
 
   const netSales = gross - discounts
   const expectedCollection = netSales - receivables
-  const collected = cashCounted + voucher + transfersTotal + payroll + recomprasCash + recomprasAcc
+  // F01: los gastos desde cuenta de barra ya salen del total bruto de transferencias recibidas (no se suman doble);
+  // los gastos en efectivo SÍ se suman al efectivo remanente contado en caja.
+  const collected = cashCounted + voucher + transfersTotal + payrollCash + recomprasCash
   const diff = collected - expectedCollection
-  const transferBalanceDue = Math.max(0, transfersTotal - payroll - recomprasAcc)
+  const transferBalanceDue = Math.max(0, transfersTotal - payrollAcc - recomprasAcc)
   const grossProfit = includeCost ? netSales - costSold : null
   const marginPct = includeCost && netSales > 0 ? Math.round((grossProfit / netSales) * 100) : null
 
@@ -547,6 +560,13 @@ export function computeSummary(state, shift, includeCost = true) {
     marginPct,
     remittance: c.remittance || { declared: false, confirmed: false, amount: 0 }
   }
+}
+
+/* F09: devuelve siempre el turno más reciente (por fecha y hora) en vez del primero */
+export function getLatestShift(shifts, locationId, status = null) {
+  const list = (shifts || []).filter(sh => sh.location === locationId && (!status || sh.status === status))
+  if (!list.length) return null
+  return list[list.length - 1]
 }
 
 /* Consulta stock real en vivo de una barra para un producto */
@@ -641,16 +661,17 @@ export function mutate(fn) {
 }
 
 export function exportShiftsCSV(view) {
-  const cols = ['Fecha', 'Sede', 'Responsable', 'Estado', 'Venta Bruta', 'Descuentos', 'Venta Neta', 'Datáfono', 'Transferencias', 'Efectivo', 'Nómina', 'Cartera', 'Diferencia', ...(view.includeCost ? ['Costo Vendido', 'Utilidad Bruta', 'Margen %'] : []), 'Remesa Declarada', 'Remesa a Dayana']
+  const cols = ['Turno ID', 'Fecha', 'Sede', 'Responsable', 'Estado', 'Venta Bruta', 'Descuentos', 'Venta Neta', 'Datáfono', 'Transferencias Recibidas', 'Efectivo', 'Nómina', 'Recompras Caja', 'Recompras Cuenta', 'Cartera', 'Diferencia', ...(view.includeCost ? ['Costo Vendido', 'Utilidad Bruta', 'Margen %'] : []), 'Remesa Esperada', 'Remesa Declarada', 'Remesa a Dayana']
   const rows = view.shifts.map(sh => {
     const s = sh.summary
     const locName = view.locations.find(l => l.id === sh.location)?.name || sh.location
     const uName = view.users.find(u => u.id === sh.user)?.name || sh.user
     return [
-      sh.date, locName, uName, sh.status === 'open' ? 'En curso' : 'Cerrada',
+      sh.id, sh.date, locName, uName, sh.status === 'open' ? 'En curso' : 'Cerrada',
       s.gross, s.discounts, s.netSales, s.voucher, s.transfersTotal, s.cashCounted,
-      s.payroll, s.receivables, s.diff,
+      s.payroll, s.recomprasCash, s.recomprasAcc, s.receivables, s.diff,
       ...(view.includeCost ? [s.costSold, s.grossProfit, s.marginPct ?? ''] : []),
+      s.transferBalanceDue,
       s.remittance.declared ? s.remittance.amount : 0,
       s.remittance.confirmed ? 'Confirmada' : s.remittance.declared ? 'Por confirmar' : 'Sin enviar'
     ].map(v => `"${String(v ?? '').replaceAll('"', '""')}"`).join(',')
