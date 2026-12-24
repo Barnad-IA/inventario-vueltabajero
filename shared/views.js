@@ -349,6 +349,7 @@ function openConfirmReceiptModal(view, del, rerender) {
           }
           if (openShift) {
             openShift.initialDelivered = true
+            openShift.initialAcceptedAt = openShift.initialAcceptedAt || nowIso()
             const prod = raw.products.find(p => p.id === it.product)
             if (!openShift.lines[it.product]) {
               openShift.lines[it.product] = {
@@ -440,11 +441,22 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     in: 'Entrada adicional (E.A.)'
   }
   const activeProds = view.products.filter(p => p.active)
-  const renderKindExtras = k => {
+  let selectedProdId = activeProds[0]?.id || ''
+  const renderKindExtras = (k, prodId) => {
     if (k === 'damage') {
+      const selProd = activeProds.find(p => p.id === prodId) || activeProds[0]
+      const isLiquor = selProd?.category === 'Licores'
       return `
-        <label class="field full">📸 Foto obligatoria del daño (botella rota o cerveza partida)
-          <input name="proof" type="file" accept="image/*" capture="environment" required>
+        ${isLiquor ? `
+          <div class="notice warn full small">
+            <strong>Daño en Licor = Cuenta por Cobrar:</strong> al tratarse de un licor (${esc(selProd.name)} · ${money(selProd.price)}), se asignará una cuenta por cobrar a la persona responsable para que la barra no salga descuadrada.
+          </div>
+          <label class="field full">¿Quién responde por pagar esta botella? (obligatorio)
+            <input name="debtor" placeholder="Ej: Nombre del mesero o cliente responsable" required>
+          </label>` : `
+          <div class="notice full small">El daño de cerveza/hidratación se descuenta del inventario sin cobrarse como venta.</div>`}
+        <label class="field full">📸 Foto del daño (opcional)
+          <input name="proof" type="file" accept="image/*" capture="environment">
         </label>`
     }
     if (k === 'buy') {
@@ -479,10 +491,10 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
          <div class="field"><span class="small muted">Tipo seleccionado</span><div><span class="tag info">${esc(kindLabels[currentKind] || currentKind)}</span></div></div>`
       : `<label class="field">Tipo de novedad
           <select name="kind" id="qm-kind-select" required>
-            <option value="buy" ${currentKind === 'buy' ? 'selected' : ''}>Recompra</option>
+            ${locationId === 'el-centro' ? `<option value="buy" ${currentKind === 'buy' ? 'selected' : ''}>Recompra</option>` : ''}
             <option value="damage" ${currentKind === 'damage' ? 'selected' : ''}>Daño</option>
             <option value="gift" ${currentKind === 'gift' ? 'selected' : ''}>Cortesía</option>
-            <option value="in" ${currentKind === 'in' ? 'selected' : ''}>Entrada adicional</option>
+            <option value="in" ${currentKind === 'in' ? 'selected' : ''}>Entrada desde Bodega</option>
           </select>
         </label>`
     const reasonRequired = currentKind !== 'damage' && currentKind !== 'in'
@@ -490,15 +502,15 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       <form id="quick-move-form" class="stack">
         <div class="grid2">
           <label class="field full">Producto
-            <select name="product" required>
-              ${activeProds.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
+            <select name="product" id="qm-prod-select" required>
+              ${activeProds.map(p => `<option value="${esc(p.id)}" ${p.id === selectedProdId ? 'selected' : ''}>${esc(p.name)} (${esc(p.category)})</option>`).join('')}
             </select>
           </label>
           ${kindField}
           <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="1" required></label>
-          ${renderKindExtras(currentKind)}
+          ${renderKindExtras(currentKind, selectedProdId)}
           <label class="field full">Comentario / motivo ${reasonRequired ? '' : '(opcional)'}
-            <input name="reason" placeholder="${currentKind === 'damage' ? 'Opcional · Ej: Botella partida en servicio' : 'Ej: Autorizado por Dayana / compra emergencia'}" ${reasonRequired ? 'required' : ''}>
+            <input name="reason" placeholder="${currentKind === 'damage' ? 'Opcional · Ej: Botella partida en servicio' : 'Ej: Autorizado por Dayana'}" ${reasonRequired ? 'required' : ''}>
           </label>
         </div>
         <div class="form-actions row">
@@ -515,6 +527,13 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     if (kindSel) {
       kindSel.onchange = e => { currentKind = e.target.value; mountQm() }
     }
+    const prodSel = dlg.querySelector('#qm-prod-select')
+    if (prodSel) {
+      prodSel.onchange = e => {
+        selectedProdId = e.target.value
+        if (currentKind === 'damage') mountQm()
+      }
+    }
     dlg.querySelector('#quick-move-form').onsubmit = async e => {
       e.preventDefault()
       const form = e.currentTarget
@@ -523,6 +542,13 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       if (!parsed.ok || parsed.value < 1) return toast('Ingresa un número entero positivo (1 o mayor).', true)
       const kind = locked ? presetKind : String(fd.get('kind'))
       const prodId = String(fd.get('product'))
+      const prodObj = activeProds.find(p => p.id === prodId)
+      const isLiquorDamage = kind === 'damage' && prodObj?.category === 'Licores'
+      const debtor = isLiquorDamage ? String(fd.get('debtor') || '').trim() : ''
+      if (isLiquorDamage && !debtor) {
+        return toast('Para daño de licor debes indicar quién responde por la botella (cuenta por cobrar).', true)
+      }
+
       let deliveredBy = null
       let authorizedBy = null
       if (kind === 'in') {
@@ -534,17 +560,20 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       }
       const rawReason = String(fd.get('reason') || '').trim()
       const reason = kind === 'in'
-        ? `Entregó: ${deliveredBy} · Autorizó: ${authorizedBy}${rawReason ? ` · ${rawReason}` : ''}`
-        : rawReason || (kind === 'damage' ? 'Daño reportado con foto' : 'Novedad en turno')
+        ? `Bodega · Entregó: ${deliveredBy} · Autorizó: ${authorizedBy}${rawReason ? ` · ${rawReason}` : ''}`
+        : isLiquorDamage
+          ? `Daño licor → Cuenta por cobrar a ${debtor}${rawReason ? ` · ${rawReason}` : ''}`
+          : rawReason || (kind === 'damage' ? 'Daño reportado en barra' : 'Novedad en turno')
 
       let proofUrl = null
       if (kind === 'damage') {
         const file = form.proof?.files?.[0]
-        if (!file) return toast('Debes tomar o adjuntar la foto obligatoria del daño.', true)
-        const btn = form.querySelector('[type=submit]')
-        if (btn) { btn.disabled = true; btn.textContent = 'Subiendo foto…' }
-        const remoteUrl = await uploadProofToStorage(file, locationId).catch(() => null)
-        proofUrl = remoteUrl || await readFileAsDataURL(file).catch(() => null)
+        if (file) {
+          const btn = form.querySelector('[type=submit]')
+          if (btn) { btn.disabled = true; btn.textContent = 'Subiendo foto…' }
+          const remoteUrl = await uploadProofToStorage(file, locationId).catch(() => null)
+          proofUrl = remoteUrl || await readFileAsDataURL(file).catch(() => null)
+        }
       }
 
       let unitCost = null
@@ -568,6 +597,39 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
           }
         }
         const totalCost = unitCost != null ? unitCost * parsed.value : null
+        const st = raw.stock[locationId]?.[prodId]
+        const p = raw.products.find(x => x.id === prodId)
+        const sh = raw.shifts.find(x => x.id === shiftId)
+
+        if (isLiquorDamage) {
+          // Daño de licor: descuenta stock/final (queda como salida vendida) y genera Cuenta por Cobrar automática
+          if (st && p) {
+            st.qty = Math.max(0, st.qty - parsed.value)
+            st.at = nowIso()
+            if (sh?.lines[prodId]?.final != null) {
+              sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final - parsed.value)
+            }
+            if (sh) {
+              sh.cash.receivables ??= []
+              sh.cash.receivables.push({
+                id: uid('rc'),
+                debtor,
+                note: `Daño licor: ${p.name} × ${parsed.value} ud(s)${rawReason ? ` · ${rawReason}` : ''}`,
+                authorizedBy: view.me.name,
+                date: sh.date,
+                time: timeShort(nowIso()),
+                amount: (p.price || 0) * parsed.value,
+                proofImage: proofUrl
+              })
+            }
+            if (st.qty <= p.min) {
+              const site = SITES.find(s => s.id === locationId)
+              alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
+            }
+          }
+          return
+        }
+
         raw.moves.unshift({
           id: uid('mv'),
           location: locationId,
@@ -584,9 +646,6 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
           user: view.me.id,
           reason
         })
-        const st = raw.stock[locationId]?.[prodId]
-        const p = raw.products.find(x => x.id === prodId)
-        const sh = raw.shifts.find(x => x.id === shiftId)
         if (kind === 'damage' || kind === 'gift') {
           if (st && p) {
             st.qty = Math.max(0, st.qty - parsed.value)
@@ -624,9 +683,11 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       if (stockErr) return toast(stockErr, true)
       dlg.close()
       haptic(30)
-      toast(kind === 'buy'
-        ? `Recompra registrada (${fmt(parsed.value)} uds × ${money(unitCost)} = ${money(unitCost * parsed.value)})`
-        : `${kindLabels[kind] || 'Novedad'} registrada`)
+      toast(isLiquorDamage
+        ? `Cuenta por cobrar registrada a ${debtor} por ${money((prodObj?.price || 0) * parsed.value)}`
+        : kind === 'buy'
+          ? `Recompra registrada (${fmt(parsed.value)} uds × ${money(unitCost)} = ${money(unitCost * parsed.value)})`
+          : `${kindLabels[kind] || 'Novedad'} registrada`)
       if (alertInfo) {
         sendCriticalAlert({
           title: `⚠️ Stock crítico · ${alertInfo.site}`,
@@ -638,6 +699,40 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     }
   }
   mountQm()
+}
+
+function openVisualEntradaModal(view, site, shift, rerender) {
+  const mySiteId = site.id
+  const otherSites = view.allBarLocations
+    .filter(l => l.id !== mySiteId)
+    .map(l => SITES.find(x => x.id === l.id) || { id: l.id, name: l.name, color: '#38bdf8', logo: '' })
+
+  const dlg = modal(`Entrada de mercancía · ${site.name}`, `
+    <div class="stack">
+      <div class="notice small">¿De dónde ingresa el producto a <strong>${esc(site.name)}</strong>? Elige <strong>Bodega</strong> para ingreso directo o una de las otras 3 discotecas para pedir traslado.</div>
+      <div class="dest-logo-grid cols-4">
+        <button type="button" class="dest-logo-btn selected" style="--dest-color:#ffd31a" id="btn-in-bodega">
+          <div style="font-size:2rem;line-height:46px">🏭</div>
+          <span>Bodega / Proveedor</span>
+        </button>
+        ${otherSites.map(s => `
+          <button type="button" class="dest-logo-btn" style="--dest-color:${s.color}" data-in-site="${esc(s.id)}">
+            ${s.logo ? `<img src="../assets/logos/${esc(s.logo)}" alt="${esc(s.name)}">` : ''}
+            <span>Pedir a ${esc(s.name)}</span>
+          </button>`).join('')}
+      </div>
+    </div>`, true)
+
+  dlg.querySelector('#btn-in-bodega').onclick = () => {
+    dlg.close()
+    openQuickMoveModal(view, site.id, shift.id, 'in', rerender, true)
+  }
+  dlg.querySelectorAll('[data-in-site]').forEach(btn => {
+    btn.onclick = () => {
+      dlg.close()
+      openRequestTransferModal(view, rerender)
+    }
+  })
 }
 
 function openSendTransferModal(view, rerender) {
@@ -652,7 +747,7 @@ function openSendTransferModal(view, rerender) {
     })
 
   let chosenDest = otherSites[0]?.id || ''
-  const dlg = modal(`Enviar traslado desde ${mySite.name}`, `
+  const dlg = modal(`Salida de mercancía desde ${mySite.name}`, `
     <form id="visual-tr-form" class="stack">
       <div class="small muted">Origen automático: <strong style="color:${mySite.color || '#fff'}">Barra ${esc(mySite.name)}</strong></div>
       <div class="stack" style="gap:8px">
@@ -1041,23 +1136,161 @@ function renderIncomingTransfersBanner(view) {
 }
 
 function openStartClosingModal(site, shift, onProceed) {
-  const nowStr = timeShort(new Date().toISOString())
-  const bDate = businessDateBogota()
-  const madrug = isMadrugadaCutoff()
-  const dlg = modal(`Hacer cierre · ${site.name}`, `
-    <div class="stack">
-      <div class="notice warn">
-        <strong>Estás a punto de registrar el cierre de la jornada ${dateShort(shift.date || bDate)}</strong><br>
-        Hora actual: <strong>${nowStr}</strong>${madrug ? ' (antes de las 5:00 a. m. → corresponde a la jornada nocturna en curso)' : ' (corte automático de jornadas a las 5:00 a. m.)'}.<br>
-        Al confirmar pasarás a la <strong>Hoja de Cierre</strong> para ingresar el conteo final (físico o por chapitas).
-      </div>
-      <div class="form-actions row">
-        <button type="button" class="btn ghost" data-cancel-close-go>Volver</button>
-        <button type="button" class="btn primary" id="btn-go-hoja">Sí, ir a Hoja de Cierre →</button>
-      </div>
-    </div>`)
-  dlg.querySelector('[data-cancel-close-go]').onclick = () => dlg.close()
-  dlg.querySelector('#btn-go-hoja').onclick = () => { dlg.close(); onProceed() }
+  let step = 1
+  const draft = {
+    cashCounted: String(shift.cash?.cashCounted || 0),
+    voucher: String(shift.cash?.voucher || 0),
+    remitAmount: String(shift.cash?.remittance?.amount || shift.summary?.transfersTotal || 0),
+    remitRef: shift.cash?.remittance?.reference || ''
+  }
+
+  const renderStepsBar = cur => `
+    <div class="wizard-steps">
+      <div class="wiz-step ${cur === 1 ? 'active' : cur > 1 ? 'done' : ''}">1. Efectivo</div>
+      <div class="wiz-step ${cur === 2 ? 'active' : cur > 2 ? 'done' : ''}">2. Transf. + Foto</div>
+      <div class="wiz-step ${cur === 3 ? 'active' : cur > 3 ? 'done' : ''}">3. Datáfono + Foto</div>
+      <div class="wiz-step ${cur === 4 ? 'active' : ''}">4. Productos</div>
+    </div>`
+
+  const mountWiz = () => {
+    const bDate = shift.date || businessDateBogota()
+    const body = step === 1 ? `
+      <form id="wiz-form" class="stack">
+        ${renderStepsBar(1)}
+        <div class="notice ok">
+          <strong>¿Listo para hacer el cierre de ${esc(site.name)} (${dateShort(bDate)})?</strong><br>
+          <strong>Paso 1 · Efectivo:</strong> cuenta el efectivo físico de la caja (sin incluir la base) y digita el total aquí.
+        </div>
+        <label class="field">💵 Total Efectivo contado (sin base, COP)
+          <input name="cashCounted" type="text" inputmode="numeric" value="${esc(draft.cashCounted)}" required style="font-size:1.15rem;font-weight:800">
+        </label>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" data-wiz-cancel>Cancelar</button>
+          <button type="submit" class="btn primary">Siguiente: Transferencias →</button>
+        </div>
+      </form>` : step === 2 ? `
+      <form id="wiz-form" class="stack">
+        ${renderStepsBar(2)}
+        <div class="notice info">
+          <strong>Paso 2 · Transferencias totales + Foto:</strong> ingresa el total de transferencias recibidas en esta jornada y adjunta la foto del comprobante enviado a Dayana.
+        </div>
+        <div class="grid2">
+          <label class="field">📲 Total Transferencias (COP)
+            <input name="remitAmount" type="text" inputmode="numeric" value="${esc(draft.remitAmount)}" required>
+          </label>
+          <label class="field">Referencia bancaria (opcional)
+            <input name="remitRef" value="${esc(draft.remitRef)}" placeholder="Ej: NEQUI-001">
+          </label>
+          <label class="field full">📸 Foto del comprobante de transferencia
+            <input name="remitProof" type="file" accept="image/*" capture="environment">
+          </label>
+        </div>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" id="wiz-back">← Volver</button>
+          <button type="submit" class="btn primary">Siguiente: Datáfono →</button>
+        </div>
+      </form>` : `
+      <form id="wiz-form" class="stack">
+        ${renderStepsBar(3)}
+        <div class="notice warn">
+          <strong>Paso 3 · Total Datáfono + Foto de tirilla:</strong> recuerda hacer el <strong>cierre del datáfono</strong> antes de terminar y tomarle foto a la tirilla del total.
+        </div>
+        <div class="grid2">
+          <label class="field full">💳 Total Datáfono (COP)
+            <input name="voucher" type="text" inputmode="numeric" value="${esc(draft.voucher)}" required style="font-size:1.15rem;font-weight:800">
+          </label>
+          <label class="field full">📸 Foto del cierre / tirilla del datáfono
+            <input name="voucherProof" type="file" accept="image/*" capture="environment">
+          </label>
+        </div>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" id="wiz-back">← Volver</button>
+          <button type="submit" class="btn primary">Paso 4: Ir a contar productos →</button>
+        </div>
+      </form>`
+
+    const dlg = modal(`Cierre Guiado · ${site.name}`, body, true)
+    const cancelBtn = dlg.querySelector('[data-wiz-cancel]')
+    if (cancelBtn) cancelBtn.onclick = () => dlg.close()
+    const backBtn = dlg.querySelector('#wiz-back')
+    if (backBtn) backBtn.onclick = () => { step = Math.max(1, step - 1); mountWiz() }
+
+    dlg.querySelector('#wiz-form').onsubmit = async e => {
+      e.preventDefault()
+      const form = e.currentTarget
+      const fd = new FormData(form)
+      if (step === 1) {
+        const pCash = parseStrictQty(fd.get('cashCounted'))
+        if (!pCash.ok) return toast('Ingresa un monto válido de efectivo (sin negativos ni letras).', true)
+        draft.cashCounted = String(pCash.value)
+        mutate(raw => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          if (sh) sh.cash.cashCounted = pCash.value
+        })
+        step = 2
+        mountWiz()
+      } else if (step === 2) {
+        const pRem = parseStrictQty(fd.get('remitAmount'))
+        if (!pRem.ok) return toast('Ingresa un monto válido de transferencias (sin negativos ni letras).', true)
+        draft.remitAmount = String(pRem.value)
+        draft.remitRef = String(fd.get('remitRef') || '').trim()
+        const file = form.remitProof?.files?.[0]
+        let proofUrl = null
+        if (file) {
+          const btn = form.querySelector('[type=submit]')
+          if (btn) { btn.disabled = true; btn.textContent = 'Subiendo foto…' }
+          const remoteUrl = await uploadProofToStorage(file, site.id).catch(() => null)
+          proofUrl = remoteUrl || await readFileAsDataURL(file).catch(() => null)
+        }
+        mutate((raw, { uid, nowIso }) => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          if (!sh) return
+          if (pRem.value > 0) {
+            sh.cash.transfers = [{
+              id: uid('tr'),
+              time: timeShort(nowIso()),
+              reference: draft.remitRef || `CIERRE-${site.id.slice(0, 3).toUpperCase()}`,
+              amount: pRem.value
+            }]
+            sh.cash.remittance = {
+              ...sh.cash.remittance,
+              declared: true,
+              amount: pRem.value,
+              reference: draft.remitRef || `REM-${site.id.slice(0, 3).toUpperCase()}`,
+              declaredAt: nowIso(),
+              declaredBy: sh.user,
+              ...(proofUrl ? { proofImage: proofUrl } : {})
+            }
+          }
+        })
+        step = 3
+        mountWiz()
+      } else if (step === 3) {
+        const pVouch = parseStrictQty(fd.get('voucher'))
+        if (!pVouch.ok) return toast('Ingresa un monto válido de datáfono (sin negativos ni letras).', true)
+        draft.voucher = String(pVouch.value)
+        const file = form.voucherProof?.files?.[0]
+        let vProofUrl = null
+        if (file) {
+          const btn = form.querySelector('[type=submit]')
+          if (btn) { btn.disabled = true; btn.textContent = 'Subiendo foto…' }
+          const remoteUrl = await uploadProofToStorage(file, site.id).catch(() => null)
+          vProofUrl = remoteUrl || await readFileAsDataURL(file).catch(() => null)
+        }
+        mutate(raw => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          if (sh) {
+            sh.cash.voucher = pVouch.value
+            if (vProofUrl) sh.cash.voucherProofImage = vProofUrl
+          }
+        })
+        dlg.close()
+        toast('Efectivo, transferencias y datáfono guardados · Ahora cuenta los productos')
+        onProceed()
+      }
+    }
+  }
+  mountWiz()
 }
 
 function openCloseBarSummaryModal(view, shift, rerender) {
@@ -1133,8 +1366,9 @@ export function renderBoardView(ctx) {
     const rows = prods.map(p => {
       const r = shift?.summary.sheet.find(x => x.product === p.id)
       const val = r?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
-      const init = r?.initial ?? val
-      return { p, init, val }
+      // Incluye entradas iniciales + entradas de bodega/recompra/traslado entrante para que Hidratación no salga "0 -> 48"
+      const init = (r?.initial ?? 0) + (r?.in ?? 0) + (r?.buy ?? 0) + (r?.transferIn ?? 0)
+      return { p, init: init || val, val }
     })
     const initSum = rows.reduce((a, x) => a + x.init, 0)
     const valSum = rows.reduce((a, x) => a + x.val, 0)
@@ -1145,7 +1379,8 @@ export function renderBoardView(ctx) {
     const isSingle = key === prods[0].id
     const catIdx = view.categories.indexOf(prods[0].category)
 
-    const shortDay = shift?.date ? dateShort(shift.date).replace(/\s+de\s+\d{4}$/i, '') : ''
+    const acceptedDateRef = shift?.initialAcceptedAt || shift?.date
+    const shortDay = acceptedDateRef ? dateShort(acceptedDateRef).replace(/\s+de\s+\d{4}$/i, '') : ''
     return `
       <button type="button" class="stock-tile ${st}" data-open-detail="${esc(site.id)}|${esc(key)}">
         <div class="row" style="align-items:center;gap:12px;flex-wrap:nowrap">
@@ -1216,13 +1451,13 @@ export function renderBoardView(ctx) {
 
           ${openShift ? `
             <div class="stack" style="gap:8px">
-              <div class="eyebrow">Novedades de la noche (uso rápido)</div>
-              <div class="novelty-bar">
-                <button type="button" class="novelty-btn" data-quick-move="in"><span>Entrada</span><small>Producto que llegó</small></button>
-                <button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span><small>Compra emergencia</small></button>
-                <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span><small>Botella rota</small></button>
+              <div class="eyebrow">Movimientos y novedades de la noche</div>
+              <div class="novelty-bar ${site.id === 'el-centro' ? 'cols-5' : ''}">
+                <button type="button" class="novelty-btn" id="btn-quick-entrada"><span>Entrada</span><small>Bodega u otra sede</small></button>
+                <button type="button" class="novelty-btn" id="btn-quick-salida"><span>Salida</span><small>Enviar a otra sede</small></button>
+                ${site.id === 'el-centro' ? `<button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span><small>Compra emergencia</small></button>` : ''}
                 <button type="button" class="novelty-btn" data-quick-move="gift"><span>Cortesía</span><small>Obsequio autorizado</small></button>
-                <button type="button" class="novelty-btn" id="btn-quick-transfer"><span>Traslado</span><small>Enviar o recibir</small></button>
+                <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span><small>Cerveza / Licor</small></button>
               </div>
             </div>` : ''}
 
@@ -1385,8 +1620,11 @@ export function bindBoardEvents(ctx) {
       }
     })
 
-    const qTrBtn = document.getElementById('btn-quick-transfer')
-    if (qTrBtn) qTrBtn.onclick = () => openTransferActionChooser(view, rerender)
+    const qEntrada = document.getElementById('btn-quick-entrada')
+    if (qEntrada && openShift) qEntrada.onclick = () => openVisualEntradaModal(view, site, openShift, rerender)
+
+    const qSalida = document.getElementById('btn-quick-salida')
+    if (qSalida) qSalida.onclick = () => openSendTransferModal(view, rerender)
 
     document.querySelectorAll('[data-fulfill-req]').forEach(btn => {
       btn.onclick = () => fulfillTransferRequest(view, btn.dataset.fulfillReq, rerender)
@@ -1673,15 +1911,20 @@ export function renderSheetView(ctx) {
                     ${editable
                       ? `<select data-method-prod="${esc(r.product)}" style="min-height:34px;padding:4px 8px;font-size:.78rem">
                           <option value="physical" ${r.method === 'physical' ? 'selected' : ''}>Físico</option>
-                          <option value="caps" ${r.method === 'caps' ? 'selected' : ''}>Chapitas</option>
+                          <option value="caps" ${r.method === 'caps' ? 'selected' : ''}>Tapitas</option>
                         </select>`
-                      : `<span class="tag">${r.method === 'caps' ? 'Chapitas' : 'Físico'}</span>`}
+                      : `<span class="tag">${r.method === 'caps' ? 'Tapitas' : 'Físico'}</span>`}
                   </td>
                 </tr>`
               }).join('')}
             </tbody>
           </table>
         </div>
+        ${editable ? `
+          <div class="between" style="max-width:760px;padding-top:8px">
+            <button type="button" class="btn ghost" id="btn-sheet-back-bar">← Volver a Mi Barra</button>
+            <button type="button" class="btn primary" id="btn-sheet-finish">Ver Cuadre y Finalizar Cierre →</button>
+          </div>` : ''}
       `)) : '<div class="empty">No hay jornadas registradas para esta barra.</div>'}
     </div>`
 }
@@ -1698,6 +1941,11 @@ export function bindSheetEvents(ctx) {
   })
   const backBtn = document.getElementById('btn-audit-back')
   if (backBtn) backBtn.onclick = () => { uiState.auditSelected = false; rerender() }
+
+  const sheetBackBar = document.getElementById('btn-sheet-back-bar')
+  if (sheetBackBar) sheetBackBar.onclick = () => { uiState.tab = 'mi-barra'; history.replaceState(null, '', '#mi-barra'); rerender() }
+  const sheetFinish = document.getElementById('btn-sheet-finish')
+  if (sheetFinish) sheetFinish.onclick = () => { uiState.tab = 'caja'; history.replaceState(null, '', '#caja'); rerender() }
 
   const locEl = document.getElementById('sheet-loc')
   const shEl = document.getElementById('sheet-shift')

@@ -738,8 +738,11 @@ tr.clickable-row:hover { background: rgba(56, 189, 248, .08); }
 /* Prominent novelty action bar in Mi Barra */
 .novelty-bar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+}
+.novelty-bar.cols-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 .novelty-btn {
   display: flex;
@@ -922,7 +925,36 @@ tr.clickable-row:hover { background: rgba(56, 189, 248, .08); }
   color: #fff;
 }
 
-/* Compact audit & close tables (closer columns for fast eye scanning) */
+/* Guided Closure Wizard progress bar */
+.wizard-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.wiz-step {
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.04);
+  border: 1px solid var(--line);
+  font-size: .72rem;
+  font-weight: 750;
+  color: var(--muted);
+  text-align: center;
+}
+.wiz-step.active {
+  background: color-mix(in srgb, var(--role-color, var(--accent)) 20%, #0d1424);
+  border-color: var(--role-color, var(--accent));
+  color: #fff;
+}
+.wiz-step.done {
+  background: rgba(34, 197, 94, .14);
+  border-color: rgba(34, 197, 94, .45);
+  color: #86efac;
+}
+.dest-logo-grid.cols-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .compact-table-wrap { max-width: 760px; }
 dialog #toast {
   position: fixed;

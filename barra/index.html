@@ -50,12 +50,12 @@
         const pendingTransfers = view.transfers.filter(t => t.status === 'transit' || (t.status === 'requested' && t.to !== site?.id)).length
         const tabs = [
           { id: 'mi-barra', label: 'Mi Barra', icon: 'layout-dashboard', badge: pendingDeliveries },
-          { id: 'hoja', label: 'Hoja de Cierre', icon: 'clipboard-list' },
-          { id: 'traslados', label: 'Traslados', icon: 'arrow-left-right', badge: pendingTransfers },
           { id: 'caja', label: 'Mi Caja y Cierre', icon: 'wallet' },
+          { id: 'traslados', label: 'Entradas y Salidas', icon: 'arrow-left-right', badge: pendingTransfers },
           { id: 'ajustes', label: 'Configuración', icon: 'settings' }
         ]
-        if (!tabs.some(t => t.id === uiState.tab)) uiState.tab = 'mi-barra'
+        // 'hoja' solo se abre desde el Cierre Guiado en Mi Barra (no aparece en la barra superior)
+        if (uiState.tab !== 'hoja' && !tabs.some(t => t.id === uiState.tab)) uiState.tab = 'mi-barra'
 
         const ctx = { view, uiState, canOperate: true, rerender: render }
         const content = {
