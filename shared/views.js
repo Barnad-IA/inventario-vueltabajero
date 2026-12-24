@@ -356,7 +356,7 @@ function openConfirmReceiptModal(view, del, rerender) {
               openShift.lines[it.product] = {
                 initial: 0, final: 0,
                 price: prod?.price || 0, cost: prod?.cost || 0,
-                method: prod?.category === 'Cervezas' ? 'caps' : 'physical',
+                method: 'physical',
                 at: nowIso()
               }
             }
@@ -2467,7 +2467,6 @@ export function renderSheetView(ctx) {
               <tr>
                 <th>Producto</th>
                 <th class="right">Final (cierre)</th>
-                <th>Conteo</th>
               </tr>
             </thead>
             <tbody>
@@ -2481,15 +2480,14 @@ export function renderSheetView(ctx) {
                 .map(r => {
                 const st = stockStatus(r.final, r.min, r.warn)
                 const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
-                const isCaps = r.category === 'Cervezas' && r.method === 'caps'
-                const displayVal = isCaps ? (r.sold ?? '') : (r.final ?? '')
+                const displayVal = r.final ?? ''
                 return `<tr>
                   <td>
                     <div class="verify-item-head">
                       ${productVisual(r, view.categories.indexOf(r.category))}
                       <div>
                         <strong>${esc(r.name)}</strong>
-                        <div class="small muted">${isCaps ? `Tapitas vendidas → Quedan <strong style="color:#fff">${fmt(r.final)}</strong> de ${fmt(r.total)}` : `${esc(r.category)} · Disp: ${fmt(r.total)}`}</div>
+                        <div class="small muted">${esc(r.category)} · Disp: ${fmt(r.total)}</div>
                         ${r.issue ? `<div class="small bad">Supera disponible (${fmt(r.total)} uds)</div>` : ''}
                         ${r.total > 0 && r.final == null ? `<div class="small warn">Pendiente de contar</div>` : ''}
                       </div>
@@ -2499,18 +2497,10 @@ export function renderSheetView(ctx) {
                     ${editable
                       ? `<div class="stepper">
                           <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|-1" aria-label="Restar 1">−</button>
-                          <input type="text" inputmode="numeric" class="inline-num ${r.issue ? 'input-invalid' : ''}" data-final-prod="${esc(r.product)}" data-is-caps="${isCaps ? '1' : '0'}" value="${displayVal}" placeholder="${isCaps ? 'Tap.' : 'Final'}">
+                          <input type="text" inputmode="numeric" class="inline-num ${r.issue ? 'input-invalid' : ''}" data-final-prod="${esc(r.product)}" value="${displayVal}" placeholder="Final">
                           <button type="button" class="step-btn" data-step-prod="${esc(r.product)}|1" aria-label="Sumar 1">+</button>
                         </div>`
                       : `<strong class="${cls}">${fmt(r.final)}</strong>`}
-                  </td>
-                  <td>
-                    ${editable && r.category === 'Cervezas'
-                      ? `<select data-method-prod="${esc(r.product)}" style="min-height:34px;padding:4px 8px;font-size:.78rem">
-                          <option value="physical" ${r.method === 'physical' ? 'selected' : ''}>Físico</option>
-                          <option value="caps" ${r.method === 'caps' ? 'selected' : ''}>Tapitas</option>
-                        </select>`
-                      : `<span class="tag">${r.category === 'Cervezas' && r.method === 'caps' ? 'Tapitas' : 'Físico'}</span>`}
                   </td>
                 </tr>`
               }).join('')}
@@ -2610,18 +2600,8 @@ export function bindSheetEvents(ctx) {
       const [prodId, deltaStr] = btn.dataset.stepProd.split('|')
       const delta = parseInt(deltaStr, 10)
       const shift = view.shifts.find(x => x.id === uiState.shiftId)
-      const row = shift?.summary?.sheet?.find(r => r.product === prodId)
-      const isCaps = row?.category === 'Cervezas' && row?.method === 'caps'
-      let nextFinal
-      if (isCaps) {
-        // En Tapitas, sumar +1 tapita vendida resta 1 al inventario final automáticamente
-        const curCaps = Number(row.sold ?? 0)
-        const nextCaps = Math.max(0, Math.min(row.total, curCaps + delta))
-        nextFinal = Math.max(0, row.total - nextCaps)
-      } else {
-        const cur = Number(shift?.lines[prodId]?.final ?? 0)
-        nextFinal = Math.max(0, cur + delta)
-      }
+      const cur = Number(shift?.lines[prodId]?.final ?? 0)
+      const nextFinal = Math.max(0, cur + delta)
       haptic(20)
       updateFinalQty(prodId, nextFinal)
       rerender()
@@ -2636,21 +2616,7 @@ export function bindSheetEvents(ctx) {
         return toast('Dato inválido: solo se permiten números enteros positivos (0 o mayor). No uses negativos ni letras.', true)
       }
       inp.classList.remove('input-invalid')
-      const isCaps = inp.dataset.isCaps === '1'
-      if (parsed.empty) {
-        updateFinalQty(inp.dataset.finalProd, null)
-      } else if (isCaps) {
-        const shift = view.shifts.find(x => x.id === uiState.shiftId)
-        const row = shift?.summary?.sheet?.find(r => r.product === inp.dataset.finalProd)
-        const totalAvail = Number(row?.total || 0)
-        if (parsed.value > totalAvail) {
-          inp.classList.add('input-invalid')
-          return toast(`No puedes registrar ${parsed.value} tapitas si solo había ${totalAvail} disponibles.`, true)
-        }
-        updateFinalQty(inp.dataset.finalProd, totalAvail - parsed.value)
-      } else {
-        updateFinalQty(inp.dataset.finalProd, parsed.value)
-      }
+      updateFinalQty(inp.dataset.finalProd, parsed.empty ? null : parsed.value)
       toast('Conteo de cierre actualizado')
       rerender()
     }

@@ -100,8 +100,8 @@ export const CATEGORY_HERO_IMAGE = {
 // [id, name, subcat, category, price, cost, min, warn, box, image]
 const SEED_PRODUCTS = [
   // CERVEZAS (6) — Águila y Club Colombia en cajas de 30; Corona y Stella en cajas de 24
-  ['vb-1',  'Águila Light',             'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '02_aguila_light.png'],
-  ['vb-2',  'Águila Original',          'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '03_aguila_original.png'],
+  ['vb-1',  'Águila Light',             'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 30, '02_aguila_light.png'],
+  ['vb-2',  'Águila Original',          'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 30, '03_aguila_original.png'],
   ['vb-3',  'Club Colombia',            'Cervezas',    'Cervezas',    10000,  3200,  10, 24, 30, '04_club_colombia.png'],
   ['vb-4',  'Corona 355 ml',            'Cervezas',    'Cervezas',    12000,  4500,  10, 24, 24, '01_corona.png'],
   ['vb-5',  'Stella Artois',            'Cervezas',    'Cervezas',    15000,  5000,   6, 16, 24, '05_stella_artois.png'],
