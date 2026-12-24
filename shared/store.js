@@ -237,7 +237,8 @@ function createSeedState() {
 
   return {
     version: 8,
-    updatedAt: nowIso(),
+    updatedAt: '', // N05: semilla vacía sin timestamp para que cualquier dato real de la nube gane al primer inicio
+    isSeed: true,
     settings: {
       alertsEnabled: true,
       broadcastAlert: null
@@ -337,17 +338,22 @@ async function supaRpc(fn, body = {}) {
 
 const PENDING_SYNC_KEY = 'vb_inv_pending_sync'
 let syncTimer = null
+let localSaveSeq = 0
 
 export function hasPendingOfflineSync() {
-  return localStorage.getItem(PENDING_SYNC_KEY) === '1'
+  return Number(localStorage.getItem(PENDING_SYNC_KEY) || 0) > 0
 }
 
 export function flushPendingSync() {
   if (INV_CONFIG.mode !== 'supabase' || !INV_CONFIG.supabase.url) return Promise.resolve(false)
-  if (!hasPendingOfflineSync()) return Promise.resolve(false)
+  const seqAtStart = Number(localStorage.getItem(PENDING_SYNC_KEY) || 0)
+  if (!seqAtStart) return Promise.resolve(false)
   const local = loadRawState()
   return supaRpc('save_live_state', { p_payload: local }).then(res => {
-    if (res.ok) localStorage.removeItem(PENDING_SYNC_KEY)
+    // F13: solo limpiar la marca pendiente si NO ocurrió otra edición más reciente mientras se subía
+    if (res.ok && Number(localStorage.getItem(PENDING_SYNC_KEY) || 0) === seqAtStart) {
+      localStorage.removeItem(PENDING_SYNC_KEY)
+    }
     return res.ok
   }).catch(() => false)
 }
@@ -359,35 +365,50 @@ if (typeof window !== 'undefined') {
 export function syncFromSupabase(onUpdated) {
   if (INV_CONFIG.mode !== 'supabase' || !INV_CONFIG.supabase.url) return Promise.resolve(false)
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(false)
-  // Si hay cambios guardados sin internet, subirlos primero para no perderlos
-  const pushFirst = hasPendingOfflineSync() ? flushPendingSync() : Promise.resolve(false)
-  return pushFirst.then(() => supaRpc('get_live_state')).then(res => {
-    // F12: ante error HTTP o fallo de red, CERO escrituras automáticas (nunca sobrescribir la nube)
-    if (!res.ok) return false
-    const remote = res.data
-    if (remote && remote.version === 8 && remote.products && remote.shifts) {
-      checkBroadcastAlert(remote)
-      const local = loadRawState()
-      if (!local.updatedAt || remote.updatedAt > local.updatedAt) {
-        localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(normalizeCatalog(remote)))
-        onUpdated?.()
-        return true
+  // Si hay cambios guardados sin internet, subirlos primero; si falla el push, NO pisar el estado local (fix N06)
+  const hadPending = hasPendingOfflineSync()
+  const pushFirst = hadPending ? flushPendingSync() : Promise.resolve(true)
+  return pushFirst.then(pushOk => {
+    if (hadPending && !pushOk) return false
+    if (hasPendingOfflineSync()) return false
+    return supaRpc('get_live_state').then(res => {
+      // F12: ante error HTTP o fallo de red, CERO escrituras automáticas (nunca sobrescribir la nube)
+      if (!res.ok) return false
+      if (hasPendingOfflineSync()) return false
+      const remote = res.data
+      if (remote && remote.version === 8 && remote.products && remote.shifts) {
+        checkBroadcastAlert(remote)
+        const local = loadRawState()
+        // N05: si local es semilla vacía (isSeed o !updatedAt), adoptar SIEMPRE la nube aunque el reloj sea distinto
+        const shouldAdopt = local.isSeed || !local.updatedAt || (remote.updatedAt && remote.updatedAt > local.updatedAt)
+        if (shouldAdopt) {
+          const clean = normalizeCatalog(remote)
+          delete clean.isSeed
+          localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(clean))
+          onUpdated?.()
+          return true
+        }
       }
-    }
-    return false
+      return false
+    })
   }).catch(() => false)
 }
 
 export function saveRawState(state) {
+  delete state.isSeed
   state.updatedAt = nowIso()
   localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(state))
   if (INV_CONFIG.mode === 'supabase' && INV_CONFIG.supabase.url) {
-    localStorage.setItem(PENDING_SYNC_KEY, '1')
+    localSaveSeq = Math.max(localSaveSeq + 1, Number(localStorage.getItem(PENDING_SYNC_KEY) || 0) + 1)
+    const mySeq = localSaveSeq
+    localStorage.setItem(PENDING_SYNC_KEY, String(mySeq))
     clearTimeout(syncTimer)
     syncTimer = setTimeout(() => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return
       supaRpc('save_live_state', { p_payload: state }).then(res => {
-        if (res.ok) localStorage.removeItem(PENDING_SYNC_KEY)
+        if (res.ok && Number(localStorage.getItem(PENDING_SYNC_KEY) || 0) === mySeq) {
+          localStorage.removeItem(PENDING_SYNC_KEY)
+        }
       }).catch(() => {})
     }, 250)
   }
@@ -398,6 +419,9 @@ export function closeShiftAndCarryOver(raw, shiftId) {
   const sh = raw.shifts.find(x => x.id === shiftId)
   if (!sh || sh.status === 'closed') return null
   const closedAt = nowIso()
+  // N01: usar el disponible real del motor para que un final vacío JAMÁS resucite unidades agotadas
+  const sheet = computeSheet(raw, sh, true)
+  const sheetMap = Object.fromEntries(sheet.map(r => [r.product, r]))
   sh.status = 'closed'
   sh.closedAt = closedAt
 
@@ -406,7 +430,10 @@ export function closeShiftAndCarryOver(raw, shiftId) {
   const nextLines = {}
   for (const p of raw.products) {
     const prevLine = sh.lines[p.id] || { initial: 0, final: 0, price: p.price, cost: p.cost, method: 'physical' }
-    const carryQty = prevLine.final != null ? Math.max(0, Number(prevLine.final)) : Math.max(0, Number(prevLine.initial || 0))
+    const row = sheetMap[p.id]
+    const carryQty = prevLine.final != null
+      ? Math.max(0, Number(prevLine.final))
+      : Math.max(0, Number(row?.total ?? 0))
     raw.stock[sh.location][p.id] = { qty: carryQty, at: closedAt }
     nextLines[p.id] = {
       initial: carryQty,
@@ -545,6 +572,8 @@ export function computeSummary(state, shift, includeCost = true) {
     discounts,
     netSales,
     payroll,
+    payrollCash,
+    payrollAcc,
     receivables,
     recomprasCash,
     recomprasAcc,
@@ -562,11 +591,15 @@ export function computeSummary(state, shift, includeCost = true) {
   }
 }
 
-/* F09: devuelve siempre el turno más reciente (por fecha y hora) en vez del primero */
+/* F09: devuelve siempre el turno más reciente ordenado por fecha operativa y hora de cierre/apertura */
 export function getLatestShift(shifts, locationId, status = null) {
   const list = (shifts || []).filter(sh => sh.location === locationId && (!status || sh.status === status))
   if (!list.length) return null
-  return list[list.length - 1]
+  return [...list].sort((a, b) => {
+    const da = `${a.date || ''}|${a.closedAt || a.openedAt || ''}`
+    const db = `${b.date || ''}|${b.closedAt || b.openedAt || ''}`
+    return db.localeCompare(da)
+  })[0]
 }
 
 /* Consulta stock real en vivo de una barra para un producto */
@@ -661,7 +694,7 @@ export function mutate(fn) {
 }
 
 export function exportShiftsCSV(view) {
-  const cols = ['Turno ID', 'Fecha', 'Sede', 'Responsable', 'Estado', 'Venta Bruta', 'Descuentos', 'Venta Neta', 'Datáfono', 'Transferencias Recibidas', 'Efectivo', 'Nómina', 'Recompras Caja', 'Recompras Cuenta', 'Cartera', 'Diferencia', ...(view.includeCost ? ['Costo Vendido', 'Utilidad Bruta', 'Margen %'] : []), 'Remesa Esperada', 'Remesa Declarada', 'Remesa a Dayana']
+  const cols = ['Turno ID', 'Fecha', 'Sede', 'Responsable', 'Estado', 'Venta Bruta', 'Descuentos', 'Venta Neta', 'Datáfono', 'Transferencias Recibidas', 'Efectivo', 'Nómina Efectivo', 'Nómina Cuenta', 'Recompras Caja', 'Recompras Cuenta', 'Cartera', 'Diferencia', ...(view.includeCost ? ['Costo Vendido', 'Utilidad Bruta', 'Margen %'] : []), 'Remesa Esperada', 'Remesa Declarada', 'Remesa a Dayana']
   const rows = view.shifts.map(sh => {
     const s = sh.summary
     const locName = view.locations.find(l => l.id === sh.location)?.name || sh.location
@@ -669,7 +702,7 @@ export function exportShiftsCSV(view) {
     return [
       sh.id, sh.date, locName, uName, sh.status === 'open' ? 'En curso' : 'Cerrada',
       s.gross, s.discounts, s.netSales, s.voucher, s.transfersTotal, s.cashCounted,
-      s.payroll, s.recomprasCash, s.recomprasAcc, s.receivables, s.diff,
+      s.payrollCash, s.payrollAcc, s.recomprasCash, s.recomprasAcc, s.receivables, s.diff,
       ...(view.includeCost ? [s.costSold, s.grossProfit, s.marginPct ?? ''] : []),
       s.transferBalanceDue,
       s.remittance.declared ? s.remittance.amount : 0,

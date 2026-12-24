@@ -825,7 +825,14 @@ function openSendTransferModal(view, rerender) {
       </div>`)
     conf.querySelector('#btn-tr-back').onclick = () => conf.close()
     conf.querySelector('#btn-tr-go').onclick = () => {
+      let stockErr = ''
       mutate((raw, { uid, nowIso }) => {
+        // N02: re-validar stock en vivo al confirmar envío (evita envíos con saldo desactualizado)
+        const liveAvail = getLiveBarQty(raw, mySiteId, prodId)
+        if (parsed.value > liveAvail) {
+          stockErr = `Stock actualizado: solo tienes ${fmt(liveAvail)} uds disponibles de ${prod?.name || prodId}. No puedes enviar ${fmt(parsed.value)} uds.`
+          return
+        }
         const trId = uid('tr')
         raw.transfers.unshift({
           id: trId,
@@ -863,7 +870,8 @@ function openSendTransferModal(view, rerender) {
         }
       })
       conf.close()
-      toast(`Traslado enviado hacia ${destObj?.name || chosenDest}. Le aparecerá enseguida en su barra.`)
+      if (stockErr) return toast(stockErr, true)
+      toast(`Salida enviada hacia ${destObj?.name || chosenDest}. Le aparecerá enseguida en su barra.`)
       rerender()
     }
   }
@@ -1149,8 +1157,9 @@ function openStartClosingModal(site, shift, onProceed) {
   const draft = {
     cashCounted: String(shift.cash?.cashCounted || 0),
     voucher: String(shift.cash?.voucher || 0),
-    transfersReceived: String(shift.summary?.transfersTotal || 0),
-    remitAmount: String(shift.cash?.remittance?.declared ? shift.cash.remittance.amount : (shift.summary?.transferBalanceDue || shift.summary?.transfersTotal || 0)),
+    transfersReceived: String(shift.summary?.transfersTotal ?? 0),
+    // N04: usar ?? para aceptar 0 como giro válido cuando lo recibido en cuenta ya se gastó
+    remitAmount: String(shift.cash?.remittance?.declared ? shift.cash.remittance.amount : (shift.summary?.transferBalanceDue ?? 0)),
     remitRef: shift.cash?.remittance?.reference || ''
   }
 
@@ -1277,23 +1286,54 @@ function openStartClosingModal(site, shift, onProceed) {
               }]
             }
           }
+          // N03: cualquier cambio en monto, referencia o foto anula la confirmación bancaria anterior y regresa a pendientes de Dayana
+          const prevRem = sh.cash.remittance || {}
+          const newRef = draft.remitRef || `REM-${site.id.slice(0, 3).toUpperCase()}`
+          const remChanged = prevRem.amount !== pRem.value || (pRem.value > 0 && (prevRem.reference !== newRef || Boolean(proofUrl)))
           if (pRem.value === 0) {
+            if (prevRem.confirmed || prevRem.amount > 0) {
+              sh.cash.auditLog ??= []
+              sh.cash.auditLog.unshift({
+                field: 'Remesa a Dayana',
+                from: Number(prevRem.amount || 0),
+                to: 0,
+                reason: 'Anulación/corrección a 0 en Cierre Guiado',
+                by: sh.user,
+                at: nowIso()
+              })
+            }
             sh.cash.remittance = {
-              ...sh.cash.remittance,
               declared: false,
               amount: 0,
               reference: '',
-              declaredAt: null
+              declaredAt: null,
+              declaredBy: null,
+              proofImage: null,
+              confirmed: false,
+              confirmedAt: null,
+              confirmedBy: null
             }
           } else {
+            if (remChanged && prevRem.confirmed) {
+              sh.cash.auditLog ??= []
+              sh.cash.auditLog.unshift({
+                field: 'Remesa a Dayana (reabierta)',
+                from: Number(prevRem.amount || 0),
+                to: pRem.value,
+                reason: 'Cambio de monto/soporte tras confirmación bancaria',
+                by: sh.user,
+                at: nowIso()
+              })
+            }
             sh.cash.remittance = {
-              ...sh.cash.remittance,
+              ...prevRem,
               declared: true,
               amount: pRem.value,
-              reference: draft.remitRef || `REM-${site.id.slice(0, 3).toUpperCase()}`,
+              reference: newRef,
               declaredAt: nowIso(),
               declaredBy: sh.user,
-              ...(proofUrl ? { proofImage: proofUrl } : {})
+              ...(proofUrl ? { proofImage: proofUrl } : {}),
+              ...(remChanged ? { confirmed: false, confirmedAt: null, confirmedBy: null } : {})
             }
           }
         })
@@ -1343,7 +1383,8 @@ function openCloseBarSummaryModal(view, shift, rerender) {
   })
   const rem = REMIT_LABEL(sm.remittance)
   const negRows = sm.sheet.filter(r => r.issue)
-  const emptyRows = sm.sheet.filter(r => r.total > 0 && r.final == null)
+  // N01: detectar vacíos en CUALQUIER producto que tuvo existencia inicial o movimientos (incluso si quedó agotado en 0)
+  const emptyRows = sm.sheet.filter(r => (r.initial > 0 || r.total > 0 || r.in > 0 || r.buy > 0 || r.transferIn > 0 || r.transferOut > 0 || r.damage > 0 || r.gift > 0) && r.final == null)
   const pendingIn = (view.transfers || []).filter(t => t.status === 'transit' && t.to === shift.location)
   const totalInvActivity = catRows.reduce((a, r) => a + r.before + r.after + Math.abs(r.sold), 0)
   const missingWizard = !shift.cash?.closureRegistered
@@ -2004,7 +2045,7 @@ export function bindSheetEvents(ctx) {
   if (sheetFinish) {
     sheetFinish.onclick = () => {
       const curShift = view.shifts.find(sh => sh.id === uiState.shiftId)
-      const empties = (curShift?.summary?.sheet || []).filter(r => r.total > 0 && r.final == null)
+      const empties = (curShift?.summary?.sheet || []).filter(r => (r.initial > 0 || r.total > 0 || r.in > 0 || r.buy > 0 || r.transferIn > 0 || r.transferOut > 0 || r.damage > 0 || r.gift > 0) && r.final == null)
       if (empties.length) {
         return toast(`Falta contar: ${empties.map(r => r.name).slice(0, 3).join(', ')}. Escribe el conteo final (o 0 si se acabó).`, true)
       }
@@ -2904,7 +2945,7 @@ export function renderAccountingView(ctx) {
   }
 
   const venueFinCards = view.sites.map(site => {
-    const sh = closed.find(x => x.location === site.id) || view.shifts.find(x => x.location === site.id)
+    const sh = getLatestShift(view.shifts, site.id, 'closed') || getLatestShift(view.shifts, site.id)
     const sm = sh?.summary
     const recomprasTotal = (sm?.recomprasCash || 0) + (sm?.recomprasAcc || 0)
     return `
