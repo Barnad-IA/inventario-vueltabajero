@@ -1381,9 +1381,10 @@ function cancelOutgoingTransfer(view, trId, rerender) {
         conflict = true
         return
       }
+      const ts = nowIso()
       target.status = 'cancelled'
       target.cancelledBy = view.me.id
-      target.cancelledAt = nowIso()
+      target.cancelledAt = ts
       target.cancelReason = reason
       const fromShift = raw.shifts.find(s => s.location === target.from && s.status === 'open') || raw.shifts.find(s => s.location === target.from)
       if (fromShift) {
@@ -1391,18 +1392,25 @@ function cancelOutgoingTransfer(view, trId, rerender) {
           const p = raw.products.find(x => x.id === target.product)
           fromShift.lines[target.product] = { initial: 0, final: null, price: p?.price || 0, cost: p?.cost || 0, method: 'physical' }
         }
+        if (fromShift.lines[target.product].final != null) {
+          fromShift.lines[target.product].final += target.qty
+        }
         raw.moves.unshift({
           id: uid('mv'),
           shift: fromShift.id,
           location: target.from,
           product: target.product,
-          kind: 'transferIn',
+          kind: 'transferReturn',
           qty: target.qty,
           note: `Devolución / envío cancelado hacia ${toSite?.name || target.to}: ${reason}`,
           user: view.me.id,
-          at: nowIso()
+          at: ts
         })
       }
+      raw.stock[target.from] ??= {}
+      raw.stock[target.from][target.product] ??= { qty: 0, at: ts }
+      raw.stock[target.from][target.product].qty = Math.max(0, Number(raw.stock[target.from][target.product].qty || 0)) + target.qty
+      raw.stock[target.from][target.product].at = ts
     })
     dlg.close()
     if (conflict) {
@@ -3023,7 +3031,7 @@ export function renderCashView(ctx) {
           })() : (() => {
             const shMoves = (view.moves || []).filter(m => m.shift === shift.id)
             const logs = shift.cash.auditLog || []
-            const kindTxt = { in: 'Entrada Bodega', buy: 'Recompra', transferIn: 'Entrada Sede', transferOut: 'Salida Sede', damage: 'Daño', gift: 'Cortesía' }
+            const kindTxt = { in: 'Entrada Bodega', buy: 'Recompra', transferIn: 'Entrada Sede', transferReturn: 'Devolución Salida', transferOut: 'Salida Sede', damage: 'Daño', gift: 'Cortesía' }
             return `
               <div class="stack" style="gap:8px">
                 ${shMoves.length ? shMoves.map(m => {
@@ -3917,12 +3925,13 @@ export function renderBarMovementsView(ctx) {
   const userName = id => view.users.find(u => u.id === id)?.name || '—'
 
   const KIND_META = {
-    in:          { group: 'in',     label: 'Entrada',            cls: 'ok',   sign: '+' },
-    transferIn:  { group: 'in',     label: 'Entrada / Traslado', cls: 'ok',   sign: '+' },
-    buy:         { group: 'buy',    label: 'Recompra',           cls: 'info', sign: '+' },
-    transferOut: { group: 'out',    label: 'Salida',             cls: 'warn', sign: '−' },
-    gift:        { group: 'gift',   label: 'Cortesía',           cls: 'info', sign: '−' },
-    damage:      { group: 'damage', label: 'Daño',               cls: 'bad',  sign: '−' }
+    in:             { group: 'in',     label: 'Entrada',            cls: 'ok',   sign: '+' },
+    transferIn:     { group: 'in',     label: 'Entrada / Traslado', cls: 'ok',   sign: '+' },
+    transferReturn: { group: 'in',     label: '↩ Devolución',       cls: 'ok',   sign: '+' },
+    buy:            { group: 'buy',    label: 'Recompra',           cls: 'info', sign: '+' },
+    transferOut:    { group: 'out',    label: 'Salida',             cls: 'warn', sign: '−' },
+    gift:           { group: 'gift',   label: 'Cortesía',           cls: 'info', sign: '−' },
+    damage:         { group: 'damage', label: 'Daño',               cls: 'bad',  sign: '−' }
   }
 
   const invItems = shift
