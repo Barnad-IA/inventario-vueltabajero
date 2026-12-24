@@ -1807,6 +1807,93 @@ function openCloseBarSummaryModal(view, shift, rerender) {
 /* =====================================================================
    1. TABLERO VISUAL POR SEDE (4 columnas en Admin/Owner, 3 columnas en Mi Barra)
    ===================================================================== */
+function openAddPayrollModal(view, shift, rerender) {
+  formModal('Registrar pago de nómina en turno', `
+    <div class="notice info full small">Registra aquí pagos hechos al instante a meseros, DJ, seguridad o personal usando dinero de la barra. Si sale del efectivo de la barra, se suma automáticamente al soportado del cuadre.</div>
+    <label class="field">¿A quién se le pagó?
+      <input name="beneficiary" placeholder="Ej: María (Mesera) / Carlos (DJ)" required>
+    </label>
+    <label class="field">Cargo / función
+      <input name="role" placeholder="Ej: Mesera / Seguridad / DJ" required>
+    </label>
+    <label class="field">Monto pagado (COP)
+      <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 80000" required>
+    </label>
+    <label class="field">¿De dónde salió el dinero?
+      <select name="method" required>
+        <option value="Efectivo caja barra">Efectivo de la barra (caja)</option>
+        <option value="Transferencia cuenta barra">Transferencia desde cuenta barra</option>
+      </select>
+    </label>
+  `, data => {
+    const parsed = parseStrictQty(data.amount)
+    if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
+    const beneficiary = String(data.beneficiary || '').trim()
+    const role = String(data.role || '').trim()
+    if (!beneficiary) throw new Error('Indica el nombre de quien recibió el pago.')
+    mutate((raw, { uid, nowIso }) => {
+      const sh = raw.shifts.find(x => x.id === shift.id)
+      if (!sh) return
+      sh.cash.payroll ??= []
+      sh.cash.payroll.unshift({
+        id: uid('pay'),
+        beneficiary,
+        role: role || 'Personal turno',
+        amount: parsed.value,
+        method: data.method || 'Efectivo caja barra',
+        paidBy: view.me.name,
+        date: sh.date,
+        time: timeShort(nowIso()),
+        at: nowIso()
+      })
+    })
+    toast(`Nómina registrada (${money(parsed.value)} a ${beneficiary}) · cuadre actualizado`)
+    rerender()
+  }, 'Guardar pago de nómina')
+}
+
+function openAddReservationModal(view, shift, rerender) {
+  formModal('Registrar Reserva / Abono adelantado', `
+    <div class="notice info full small">Usa esto cuando el cliente <strong>ya pagó un abono por adelantado</strong> (ese dinero no está en la barra), pero la barra le entrega productos por ese valor. Se descuenta automáticamente del recaudo esperado para que la barra cuadre exacta.</div>
+    <label class="field">Cliente o mesa de la reserva
+      <input name="client" placeholder="Ej: Mesa 4 · Juan Pérez" required>
+    </label>
+    <label class="field">Valor del abono (COP)
+      <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 200000" required>
+    </label>
+    <label class="field">¿Quién confirmó / recibió el abono?
+      <input name="authorizedBy" placeholder="Ej: Dayana Torres / Administración" required>
+    </label>
+    <label class="field">Detalle / productos (opcional)
+      <input name="note" placeholder="Ej: Abono botella Old Parr + cervezas">
+    </label>
+  `, data => {
+    const parsed = parseStrictQty(data.amount)
+    if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
+    const client = String(data.client || '').trim()
+    const authorizedBy = String(data.authorizedBy || '').trim()
+    if (!client || !authorizedBy) throw new Error('Indica el cliente/mesa y quién confirmó el abono.')
+    mutate((raw, { uid, nowIso }) => {
+      const sh = raw.shifts.find(x => x.id === shift.id)
+      if (!sh) return
+      sh.cash.reservations ??= []
+      sh.cash.reservations.unshift({
+        id: uid('res'),
+        client,
+        amount: parsed.value,
+        authorizedBy,
+        note: String(data.note || '').trim(),
+        registeredBy: view.me.name,
+        date: sh.date,
+        time: timeShort(nowIso()),
+        at: nowIso()
+      })
+    })
+    toast(`Reserva registrada (${money(parsed.value)} · ${client}) · cuadre actualizado`)
+    rerender()
+  }, 'Guardar reserva / abono')
+}
+
 export function renderBoardView(ctx) {
   const { view, uiState } = ctx
   const period = uiState.period || 'open'
@@ -1930,12 +2017,14 @@ export function renderBoardView(ctx) {
             <div class="stack" style="gap:8px">
               <div class="eyebrow">Movimientos y novedades de la noche</div>
               <div class="novelty-bar">
-                <button type="button" class="novelty-btn" id="btn-quick-entrada"><span>Entrada</span><small>Bodega u otra sede</small></button>
-                <button type="button" class="novelty-btn" id="btn-quick-salida"><span>Salida</span><small>Enviar a otra sede</small></button>
-                <button type="button" class="novelty-btn" id="btn-quick-credit"><span>Consumo / Cartera</span><small>Nómina o cuenta por cobrar</small></button>
-                ${site.id === 'el-centro' ? `<button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span><small>Compra emergencia</small></button>` : ''}
-                <button type="button" class="novelty-btn" data-quick-move="gift"><span>Cortesía</span><small>Obsequio autorizado</small></button>
-                <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span><small>Cerveza / Licor</small></button>
+                <button type="button" class="novelty-btn" id="btn-quick-entrada"><span>Entrada</span></button>
+                <button type="button" class="novelty-btn" id="btn-quick-salida"><span>Salida</span></button>
+                <button type="button" class="novelty-btn" id="btn-quick-credit"><span>Consumo / Cartera</span></button>
+                ${site.id === 'el-centro' ? `<button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span></button>` : ''}
+                <button type="button" class="novelty-btn" data-quick-move="gift"><span>Cortesía</span></button>
+                <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span></button>
+                <button type="button" class="novelty-btn" id="btn-quick-payroll"><span>Pago de nómina</span></button>
+                <button type="button" class="novelty-btn" id="btn-quick-reservation"><span>Reserva / Abono</span></button>
               </div>
             </div>` : ''}
 
@@ -2107,6 +2196,12 @@ export function bindBoardEvents(ctx) {
 
     const qCredit = document.getElementById('btn-quick-credit')
     if (qCredit && openShift) qCredit.onclick = () => openInternalCreditModal(view, site, openShift, rerender)
+
+    const qPayroll = document.getElementById('btn-quick-payroll')
+    if (qPayroll && openShift) qPayroll.onclick = () => openAddPayrollModal(view, openShift, rerender)
+
+    const qRes = document.getElementById('btn-quick-reservation')
+    if (qRes && openShift) qRes.onclick = () => openAddReservationModal(view, openShift, rerender)
 
     document.querySelectorAll('[data-fulfill-req]').forEach(btn => {
       btn.onclick = () => fulfillTransferRequest(view, btn.dataset.fulfillReq, rerender)
@@ -3166,97 +3261,10 @@ export function bindCashEvents(ctx) {
   }
 
   const addPayBtn = document.getElementById('btn-add-payroll')
-  if (addPayBtn) {
-    addPayBtn.onclick = () => {
-      formModal('Registrar pago de nómina en turno', `
-        <div class="notice info full small">Registra aquí pagos hechos al instante a meseros, DJ, seguridad o personal usando dinero de la barra. Si sale del efectivo de la barra, se suma automáticamente al soportado del cuadre.</div>
-        <label class="field">¿A quién se le pagó?
-          <input name="beneficiary" placeholder="Ej: María (Mesera) / Carlos (DJ)" required>
-        </label>
-        <label class="field">Cargo / función
-          <input name="role" placeholder="Ej: Mesera / Seguridad / DJ" required>
-        </label>
-        <label class="field">Monto pagado (COP)
-          <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 80000" required>
-        </label>
-        <label class="field">¿De dónde salió el dinero?
-          <select name="method" required>
-            <option value="Efectivo caja barra">Efectivo de la barra (caja)</option>
-            <option value="Transferencia cuenta barra">Transferencia desde cuenta barra</option>
-          </select>
-        </label>
-      `, data => {
-        const parsed = parseStrictQty(data.amount)
-        if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
-        const beneficiary = String(data.beneficiary || '').trim()
-        const role = String(data.role || '').trim()
-        if (!beneficiary) throw new Error('Indica el nombre de quien recibió el pago.')
-        mutate((raw, { uid, nowIso }) => {
-          const sh = raw.shifts.find(x => x.id === shift.id)
-          if (!sh) return
-          sh.cash.payroll ??= []
-          sh.cash.payroll.unshift({
-            id: uid('pay'),
-            beneficiary,
-            role: role || 'Personal turno',
-            amount: parsed.value,
-            method: data.method || 'Efectivo caja barra',
-            paidBy: view.me.name,
-            date: sh.date,
-            time: timeShort(nowIso()),
-            at: nowIso()
-          })
-        })
-        toast(`Nómina registrada (${money(parsed.value)} a ${beneficiary}) · cuadre actualizado`)
-        rerender()
-      }, 'Guardar pago de nómina')
-    }
-  }
+  if (addPayBtn) addPayBtn.onclick = () => openAddPayrollModal(view, shift, rerender)
 
   const addResBtn = document.getElementById('btn-add-reservation')
-  if (addResBtn) {
-    addResBtn.onclick = () => {
-      formModal('Registrar Reserva / Abono adelantado', `
-        <div class="notice info full small">Usa esto cuando el cliente <strong>ya pagó un abono por adelantado</strong> (ese dinero no está en la barra), pero la barra le entrega productos por ese valor. Se descuenta automáticamente del recaudo esperado para que la barra cuadre exacta.</div>
-        <label class="field">Cliente o mesa de la reserva
-          <input name="client" placeholder="Ej: Mesa 4 · Juan Pérez" required>
-        </label>
-        <label class="field">Valor del abono (COP)
-          <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 200000" required>
-        </label>
-        <label class="field">¿Quién confirmó / recibió el abono?
-          <input name="authorizedBy" placeholder="Ej: Dayana Torres / Administración" required>
-        </label>
-        <label class="field">Detalle / productos (opcional)
-          <input name="note" placeholder="Ej: Abono botella Old Parr + cervezas">
-        </label>
-      `, data => {
-        const parsed = parseStrictQty(data.amount)
-        if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
-        const client = String(data.client || '').trim()
-        const authorizedBy = String(data.authorizedBy || '').trim()
-        if (!client || !authorizedBy) throw new Error('Indica el cliente/mesa y quién confirmó el abono.')
-        mutate((raw, { uid, nowIso }) => {
-          const sh = raw.shifts.find(x => x.id === shift.id)
-          if (!sh) return
-          sh.cash.reservations ??= []
-          sh.cash.reservations.unshift({
-            id: uid('res'),
-            client,
-            amount: parsed.value,
-            authorizedBy,
-            note: String(data.note || '').trim(),
-            registeredBy: view.me.name,
-            date: sh.date,
-            time: timeShort(nowIso()),
-            at: nowIso()
-          })
-        })
-        toast(`Reserva registrada (${money(parsed.value)} · ${client}) · cuadre actualizado`)
-        rerender()
-      }, 'Guardar reserva / abono')
-    }
-  }
+  if (addResBtn) addResBtn.onclick = () => openAddReservationModal(view, shift, rerender)
 
   const addTrBtn = document.getElementById('btn-add-transfer')
   if (addTrBtn) {
