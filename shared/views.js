@@ -1345,11 +1345,7 @@ function cancelOutgoingTransfer(view, trId, rerender) {
   const prod = view.products.find(x => x.id === tr.product)
   const toSite = SITES.find(s => s.id === tr.to)
 
-  const dlg = openModal(`
-    <div class="modal-head">
-      <h3>↩ Regresó / Cancelar envío</h3>
-      <button type="button" class="close-btn" aria-label="Cerrar">✕</button>
-    </div>
+  const dlg = modal('↩ Regresó / Cancelar envío', `
     <form class="stack" id="form-cancel-tr">
       <div class="notice warn">
         ¿Confirmas que este producto <strong>regresó a tu barra</strong> y nunca fue recibido por <strong>${esc(toSite?.name || tr.to)}</strong>?
@@ -1379,7 +1375,7 @@ function cancelOutgoingTransfer(view, trId, rerender) {
     const reason = String(new FormData(e.target).get('cancelReason') || '').trim()
     if (!reason) return toast('Escribe el motivo por el cual regresó el producto.', true)
     let conflict = false
-    mutate(raw => {
+    mutate((raw, { uid, nowIso }) => {
       const target = raw.transfers.find(x => x.id === trId)
       if (!target || target.status !== 'transit') {
         conflict = true
