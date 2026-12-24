@@ -3951,7 +3951,7 @@ export function renderBarMovementsView(ctx) {
             prodName: prod?.name || m.product,
             qty: Number(m.qty || 0),
             amount: null,
-            detail: m.note || '—',
+            detail: m.note || m.reason || '—',
             by: userName(m.user),
             proofImage: m.proofImage || null
           }
