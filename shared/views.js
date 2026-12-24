@@ -441,17 +441,24 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     in: 'Entrada adicional (E.A.)'
   }
   const activeProds = view.products.filter(p => p.active)
-  let selectedProdId = activeProds[0]?.id || ''
-  const renderKindExtras = (k, prodId) => {
+  const myShift = view.shifts.find(sh => sh.id === shiftId)
+  const sortedProds = [...activeProds].sort((a, b) => {
+    const qa = myShift?.lines[a.id]?.final ?? view.stock[locationId]?.[a.id]?.qty ?? 0
+    const qb = myShift?.lines[b.id]?.final ?? view.stock[locationId]?.[b.id]?.qty ?? 0
+    return (qb > 0 ? 1000000 : 0) + qb - ((qa > 0 ? 1000000 : 0) + qa)
+  })
+  let rows = [{ product: sortedProds[0]?.id || '', qty: '1' }]
+  let currentKind = presetKind || 'buy'
+
+  const renderKindExtras = k => {
     if (k === 'damage') {
-      const selProd = activeProds.find(p => p.id === prodId) || activeProds[0]
-      const isLiquor = selProd?.category === 'Licores'
+      const hasLiquor = rows.some(r => activeProds.find(p => p.id === r.product)?.category === 'Licores')
       return `
-        ${isLiquor ? `
+        ${hasLiquor ? `
           <div class="notice warn full small">
-            <strong>Daño en Licor = Cuenta por Cobrar:</strong> al tratarse de un licor (${esc(selProd.name)} · ${money(selProd.price)}), se asignará una cuenta por cobrar a la persona responsable para que la barra no salga descuadrada.
+            <strong>Daño en Licor = Cuenta por Cobrar:</strong> incluiste al menos un licor; se asignará una cuenta por cobrar a la persona responsable para que la barra no salga descuadrada.
           </div>
-          <label class="field full">¿Quién responde por pagar esta botella? (obligatorio)
+          <label class="field full">¿Quién responde por pagar el licor dañado? (obligatorio)
             <input name="debtor" placeholder="Ej: Nombre del mesero o cliente responsable" required>
           </label>` : `
           <div class="notice full small">El daño de cerveza/hidratación se descuenta del inventario sin cobrarse como venta.</div>`}
@@ -496,7 +503,6 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     return ''
   }
 
-  let currentKind = presetKind || 'buy'
   const buildBody = () => {
     const kindField = locked
       ? `<input type="hidden" name="kind" value="${esc(currentKind)}">`
@@ -509,42 +515,69 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
           </select>
         </label>`
     const reasonRequired = currentKind !== 'damage' && currentKind !== 'in' && currentKind !== 'gift'
+    const showAvail = currentKind === 'damage' || currentKind === 'gift'
     return `
       <form id="quick-move-form" class="stack">
         <div class="grid2">
           ${kindField}
-          <label class="field">Producto
-            <select name="product" id="qm-prod-select" required>
-              ${activeProds.map(p => `<option value="${esc(p.id)}" ${p.id === selectedProdId ? 'selected' : ''}>${esc(p.name)} (${esc(p.category)})</option>`).join('')}
-            </select>
-          </label>
-          <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="1" required></label>
-          ${renderKindExtras(currentKind, selectedProdId)}
+          <div class="full stack" style="gap:8px">
+            <div class="between">
+              <span class="small" style="font-weight:750">Productos (${rows.length})</span>
+              <button type="button" class="btn sm" id="btn-qm-add-row">${icon('plus', 14)} Otro producto</button>
+            </div>
+            ${rows.map((r, idx) => `
+              <div class="row" style="gap:8px;flex-wrap:nowrap;align-items:center">
+                <select data-qm-prod="${idx}" style="flex:1;min-width:0" required>
+                  ${sortedProds.map(p => {
+                    const av = myShift?.lines[p.id]?.final ?? view.stock[locationId]?.[p.id]?.qty ?? 0
+                    return `<option value="${esc(p.id)}" ${p.id === r.product ? 'selected' : ''}>${esc(p.name)}${showAvail ? ` · Disp: ${fmt(av)}` : ''} (${esc(p.category)})</option>`
+                  }).join('')}
+                </select>
+                <input type="text" inputmode="numeric" data-qm-qty="${idx}" value="${esc(r.qty)}" placeholder="Cant." style="width:76px;text-align:center" required>
+                ${rows.length > 1 ? `<button type="button" class="btn sm ghost" data-qm-del="${idx}" style="color:var(--red);padding:4px 8px" title="Quitar fila">✕</button>` : ''}
+              </div>`).join('')}
+          </div>
+          ${renderKindExtras(currentKind)}
           <label class="field full">Comentario / motivo ${reasonRequired ? '' : '(opcional)'}
-            <input name="reason" placeholder="${currentKind === 'damage' ? 'Opcional · Ej: Botella partida en servicio' : 'Opcional · Ej: Mesa VIP / evento'}" ${reasonRequired ? 'required' : ''}>
+            <input name="reason" placeholder="${currentKind === 'damage' ? 'Opcional · Ej: Botellas partidas en servicio' : 'Opcional · Ej: Mesa VIP / evento'}" ${reasonRequired ? 'required' : ''}>
           </label>
         </div>
         <div class="form-actions row">
           <button type="button" class="btn ghost" data-cancel-qm>Cancelar</button>
-          <button type="submit" class="btn primary">Registrar</button>
+          <button type="submit" class="btn primary">Registrar (${rows.length})</button>
         </div>
       </form>`
   }
 
   const mountQm = () => {
-    const dlg = modal(`Registrar ${kindLabels[currentKind] || 'novedad'}`, buildBody())
+    const dlg = modal(`Registrar ${kindLabels[currentKind] || 'novedad'}`, buildBody(), rows.length > 1)
     dlg.querySelector('[data-cancel-qm]').onclick = () => dlg.close()
     const kindSel = dlg.querySelector('#qm-kind-select')
-    if (kindSel) {
-      kindSel.onchange = e => { currentKind = e.target.value; mountQm() }
-    }
-    const prodSel = dlg.querySelector('#qm-prod-select')
-    if (prodSel) {
-      prodSel.onchange = e => {
-        selectedProdId = e.target.value
-        if (currentKind === 'damage') mountQm()
+    if (kindSel) kindSel.onchange = e => { currentKind = e.target.value; mountQm() }
+
+    dlg.querySelectorAll('[data-qm-prod]').forEach(sel => {
+      sel.onchange = e => {
+        const idx = +sel.dataset.qmProd
+        const prevCat = activeProds.find(p => p.id === rows[idx].product)?.category
+        rows[idx].product = e.target.value
+        const nextCat = activeProds.find(p => p.id === rows[idx].product)?.category
+        if (currentKind === 'damage' && (prevCat === 'Licores' || nextCat === 'Licores')) mountQm()
       }
+    })
+    dlg.querySelectorAll('[data-qm-qty]').forEach(inp => {
+      inp.oninput = e => { rows[+inp.dataset.qmQty].qty = e.target.value }
+    })
+    dlg.querySelectorAll('[data-qm-del]').forEach(btn => {
+      btn.onclick = () => { rows.splice(+btn.dataset.qmDel, 1); mountQm() }
+    })
+    const addRowBtn = dlg.querySelector('#btn-qm-add-row')
+    if (addRowBtn) addRowBtn.onclick = () => {
+      const used = new Set(rows.map(r => r.product))
+      const nextProd = sortedProds.find(p => !used.has(p.id)) || sortedProds[0]
+      rows.push({ product: nextProd?.id || '', qty: '1' })
+      mountQm()
     }
+
     const sameBtn = dlg.querySelector('#btn-same-person')
     if (sameBtn) {
       sameBtn.onclick = () => {
@@ -561,15 +594,20 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       e.preventDefault()
       const form = e.currentTarget
       const fd = new FormData(form)
-      const parsed = parseStrictQty(fd.get('qty'))
-      if (!parsed.ok || parsed.value < 1) return toast('Ingresa un número entero positivo (1 o mayor).', true)
       const kind = locked ? presetKind : String(fd.get('kind'))
-      const prodId = String(fd.get('product'))
-      const prodObj = activeProds.find(p => p.id === prodId)
-      const isLiquorDamage = kind === 'damage' && prodObj?.category === 'Licores'
-      const debtor = isLiquorDamage ? String(fd.get('debtor') || '').trim() : ''
-      if (isLiquorDamage && !debtor) {
-        return toast('Para daño de licor debes indicar quién responde por la botella (cuenta por cobrar).', true)
+
+      // Validar y consolidar todas las filas
+      const merged = new Map()
+      for (const r of rows) {
+        const parsed = parseStrictQty(r.qty)
+        if (!parsed.ok || parsed.value < 1) return toast('Todas las cantidades deben ser enteros mayores a 0.', true)
+        merged.set(r.product, (merged.get(r.product) || 0) + parsed.value)
+      }
+      const items = [...merged.entries()].map(([prodId, qty]) => ({ prodId, qty, prod: activeProds.find(p => p.id === prodId) }))
+      const anyLiquorDamage = kind === 'damage' && items.some(it => it.prod?.category === 'Licores')
+      const debtor = anyLiquorDamage ? String(fd.get('debtor') || '').trim() : ''
+      if (anyLiquorDamage && !debtor) {
+        return toast('Para daño de licor debes indicar quién responde por pagar la botella (cuenta por cobrar).', true)
       }
 
       let deliveredBy = null
@@ -590,13 +628,6 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
         }
       }
       const rawReason = String(fd.get('reason') || '').trim()
-      const reason = kind === 'in'
-        ? `Bodega · Entregó: ${deliveredBy} · Autorizó: ${authorizedBy}${rawReason ? ` · ${rawReason}` : ''}`
-        : kind === 'gift'
-          ? `Autorizó: ${authorizedBy} · Retiró: ${pickedUpBy}${rawReason ? ` · ${rawReason}` : ''}`
-          : isLiquorDamage
-            ? `Daño licor → Cuenta por cobrar a ${debtor}${rawReason ? ` · ${rawReason}` : ''}`
-            : rawReason || (kind === 'damage' ? 'Daño reportado en barra' : 'Novedad en turno')
 
       let proofUrl = null
       if (kind === 'damage') {
@@ -622,111 +653,118 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       let stockErr = ''
       mutate((raw, { uid, nowIso }) => {
         if (kind === 'damage' || kind === 'gift') {
-          const avail = getLiveBarQty(raw, locationId, prodId)
-          if (parsed.value > avail) {
-            const pName = raw.products.find(x => x.id === prodId)?.name || prodId
-            stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${pName}. No puedes registrar ${fmt(parsed.value)} uds de ${kindLabels[kind]}.`
-            return
+          for (const it of items) {
+            const avail = getLiveBarQty(raw, locationId, it.prodId)
+            if (it.qty > avail) {
+              stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${it.prod?.name || it.prodId}. No puedes registrar ${fmt(it.qty)} uds.`
+              return
+            }
           }
         }
-        const totalCost = unitCost != null ? unitCost * parsed.value : null
-        const st = raw.stock[locationId]?.[prodId]
-        const p = raw.products.find(x => x.id === prodId)
         const sh = raw.shifts.find(x => x.id === shiftId)
+        for (const it of items) {
+          const isLiqDmg = kind === 'damage' && it.prod?.category === 'Licores'
+          const reason = kind === 'in'
+            ? `Bodega · Entregó: ${deliveredBy} · Autorizó: ${authorizedBy}${rawReason ? ` · ${rawReason}` : ''}`
+            : kind === 'gift'
+              ? `Autorizó: ${authorizedBy} · Retiró: ${pickedUpBy}${rawReason ? ` · ${rawReason}` : ''}`
+              : isLiqDmg
+                ? `Daño licor → Cuenta por cobrar a ${debtor}${rawReason ? ` · ${rawReason}` : ''}`
+                : rawReason || (kind === 'damage' ? 'Daño reportado en barra' : 'Novedad en turno')
+          const totalCost = unitCost != null ? unitCost * it.qty : null
+          const st = raw.stock[locationId]?.[it.prodId]
+          const p = raw.products.find(x => x.id === it.prodId)
 
-        if (isLiquorDamage) {
-          // Daño de licor: descuenta stock/final (queda como salida vendida) y genera Cuenta por Cobrar automática
-          if (st && p) {
-            st.qty = Math.max(0, st.qty - parsed.value)
-            st.at = nowIso()
-            if (sh?.lines[prodId]?.final != null) {
-              sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final - parsed.value)
+          if (isLiqDmg) {
+            if (st && p) {
+              st.qty = Math.max(0, st.qty - it.qty)
+              st.at = nowIso()
+              if (sh?.lines[it.prodId]?.final != null) {
+                sh.lines[it.prodId].final = Math.max(0, sh.lines[it.prodId].final - it.qty)
+              }
+              if (sh) {
+                sh.cash.receivables ??= []
+                sh.cash.receivables.unshift({
+                  id: uid('rc'),
+                  debtor,
+                  note: `Daño licor: ${p.name} × ${it.qty} ud(s)${rawReason ? ` · ${rawReason}` : ''}`,
+                  authorizedBy: view.me.name,
+                  date: sh.date,
+                  time: timeShort(nowIso()),
+                  amount: Number(sh.lines[it.prodId]?.price ?? p.price ?? 0) * it.qty,
+                  proofImage: proofUrl
+                })
+              }
+              if (st.qty <= p.min) {
+                const site = SITES.find(s => s.id === locationId)
+                alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
+              }
             }
-            if (sh) {
-              sh.cash.receivables ??= []
-              sh.cash.receivables.push({
-                id: uid('rc'),
-                debtor,
-                note: `Daño licor: ${p.name} × ${parsed.value} ud(s)${rawReason ? ` · ${rawReason}` : ''}`,
-                authorizedBy: view.me.name,
-                date: sh.date,
-                time: timeShort(nowIso()),
-                amount: (p.price || 0) * parsed.value,
-                proofImage: proofUrl
+            continue
+          }
+
+          raw.moves.unshift({
+            id: uid('mv'),
+            location: locationId,
+            product: it.prodId,
+            shift: shiftId,
+            kind,
+            qty: it.qty,
+            unitCost,
+            totalCost,
+            deliveredBy,
+            authorizedBy,
+            pickedUpBy,
+            proofImage: proofUrl,
+            at: nowIso(),
+            user: view.me.id,
+            reason
+          })
+          if (kind === 'damage' || kind === 'gift') {
+            if (st && p) {
+              st.qty = Math.max(0, st.qty - it.qty)
+              st.at = nowIso()
+              if (sh?.lines[it.prodId]?.final != null) {
+                sh.lines[it.prodId].final = Math.max(0, sh.lines[it.prodId].final - it.qty)
+              }
+              if (st.qty <= p.min) {
+                const site = SITES.find(s => s.id === locationId)
+                alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
+              }
+            }
+          } else if (kind === 'buy' || kind === 'in') {
+            if (st) { st.qty = Math.max(0, st.qty + it.qty); st.at = nowIso() }
+            if (sh?.lines[it.prodId]?.final != null) {
+              sh.lines[it.prodId].final = Math.max(0, sh.lines[it.prodId].final + it.qty)
+            }
+            if (kind === 'buy' && sh && totalCost) {
+              sh.cash.recompras ??= []
+              sh.cash.recompras.push({
+                id: uid('rec'),
+                product: it.prodId,
+                productName: p?.name || it.prodId,
+                qty: it.qty,
+                unitCost,
+                amount: totalCost,
+                source,
+                reason,
+                at: nowIso(),
+                by: view.me.name
               })
             }
-            if (st.qty <= p.min) {
-              const site = SITES.find(s => s.id === locationId)
-              alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
-            }
-          }
-          return
-        }
-
-        raw.moves.unshift({
-          id: uid('mv'),
-          location: locationId,
-          product: prodId,
-          shift: shiftId,
-          kind,
-          qty: parsed.value,
-          unitCost,
-          totalCost,
-          deliveredBy,
-          authorizedBy,
-          pickedUpBy,
-          proofImage: proofUrl,
-          at: nowIso(),
-          user: view.me.id,
-          reason
-        })
-        if (kind === 'damage' || kind === 'gift') {
-          if (st && p) {
-            st.qty = Math.max(0, st.qty - parsed.value)
-            st.at = nowIso()
-            if (sh?.lines[prodId]?.final != null) {
-              sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final - parsed.value)
-            }
-            if (st.qty <= p.min) {
-              const site = SITES.find(s => s.id === locationId)
-              alertInfo = { site: site?.name || locationId, product: p.name, qty: st.qty, min: p.min }
-            }
-          }
-        } else if (kind === 'buy' || kind === 'in') {
-          if (st) { st.qty = Math.max(0, st.qty + parsed.value); st.at = nowIso() }
-          if (sh?.lines[prodId]?.final != null) {
-            sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final + parsed.value)
-          }
-          if (kind === 'buy' && sh && totalCost) {
-            sh.cash.recompras ??= []
-            sh.cash.recompras.push({
-              id: uid('rec'),
-              product: prodId,
-              productName: p?.name || prodId,
-              qty: parsed.value,
-              unitCost,
-              amount: totalCost,
-              source,
-              reason,
-              at: nowIso(),
-              by: view.me.name
-            })
           }
         }
       })
       if (stockErr) return toast(stockErr, true)
       dlg.close()
       haptic(30)
-      toast(isLiquorDamage
-        ? `Cuenta por cobrar registrada a ${debtor} por ${money((prodObj?.price || 0) * parsed.value)}`
-        : kind === 'buy'
-          ? `Recompra registrada (${fmt(parsed.value)} uds × ${money(unitCost)} = ${money(unitCost * parsed.value)})`
-          : `${kindLabels[kind] || 'Novedad'} registrada`)
+      const totalUds = items.reduce((a, x) => a + x.qty, 0)
+      toast(`${kindLabels[kind] || 'Novedad'} registrada (${items.length} prod. · ${fmt(totalUds)} uds)`)
       if (alertInfo) {
         sendCriticalAlert({
           title: `⚠️ Stock crítico · ${alertInfo.site}`,
           body: `${alertInfo.product} bajó a ${alertInfo.qty} uds (mínimo ${alertInfo.min}).`,
-          tag: `vb-crit-${prodId}`
+          tag: `vb-crit-${alertInfo.product}`
         })
       }
       rerender()
@@ -742,109 +780,142 @@ function openInternalCreditModal(view, site, shift, rerender) {
     const qb = shift.lines[b.id]?.final ?? view.stock[site.id]?.[b.id]?.qty ?? 0
     return (qb > 0 ? 1000000 : 0) + qb - ((qa > 0 ? 1000000 : 0) + qa)
   })
+  let rows = [{ product: sortedProds[0]?.id || '', qty: '1' }]
+  const draft = { creditType: 'payroll_deduction', debtor: '', authorizedBy: '', note: '' }
 
-  const dlg = modal(`Cuenta por Cobrar / Consumo Interno · ${site.name}`, `
-    <form id="credit-form" class="stack">
-      <div class="notice info small">
-        <strong>Control interno (no descuadra la barra):</strong> descuenta el producto del inventario y crea una <strong>Cuenta por Cobrar inmutable</strong> con hora y responsable para que Contabilidad la descuente en nómina o la cobre.
-      </div>
-      <div class="grid2">
-        <label class="field">Producto (con tu stock)
-          <select name="product" required>
-            ${sortedProds.map(p => {
-              const avail = shift.lines[p.id]?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
-              return `<option value="${esc(p.id)}">${esc(p.name)} · Disp: ${fmt(avail)} (${money(p.price)})</option>`
-            }).join('')}
-          </select>
-        </label>
-        <label class="field">Cantidad (uds)
-          <input name="qty" type="text" inputmode="numeric" value="1" required>
-        </label>
-        <label class="field">Tipo de cuenta
-          <select name="creditType" required>
-            <option value="payroll_deduction">Personal / Nómina (Descuento nómina)</option>
-            <option value="client_credit">Cliente / Mesa autorizada</option>
-          </select>
-        </label>
-        <label class="field">Nombre del responsable
-          <input name="debtor" placeholder="Ej: David (Contador) / José / Mesa 4" required>
-        </label>
-        <label class="field">¿Quién autoriza?
-          <input name="authorizedBy" placeholder="Ej: Dayana Torres / Autoconsumo nómina" required>
-        </label>
-        <label class="field">Observación (opcional)
-          <input name="note" placeholder="Opcional · Ej: Consumo en turno">
-        </label>
-      </div>
-      <div class="form-actions row">
-        <button type="button" class="btn ghost" data-cancel-credit>Cancelar</button>
-        <button type="submit" class="btn primary">${icon('check', 16)} Registrar Cuenta por Cobrar</button>
-      </div>
-    </form>`, true)
+  const mountCr = () => {
+    const dlg = modal(`Cuenta por Cobrar / Consumo Interno · ${site.name}`, `
+      <form id="credit-form" class="stack">
+        <div class="notice info small">
+          <strong>Control interno (no descuadra la barra):</strong> descuenta los productos del inventario y crea <strong>Cuentas por Cobrar inmutables</strong> con hora y responsable para que Contabilidad las descuente en nómina o las cobre.
+        </div>
+        <div class="grid2">
+          <div class="full stack" style="gap:8px">
+            <div class="between">
+              <span class="small" style="font-weight:750">Productos (${rows.length})</span>
+              <button type="button" class="btn sm" id="btn-cr-add-row">${icon('plus', 14)} Otro producto</button>
+            </div>
+            ${rows.map((r, idx) => `
+              <div class="row" style="gap:8px;flex-wrap:nowrap;align-items:center">
+                <select data-cr-prod="${idx}" style="flex:1;min-width:0" required>
+                  ${sortedProds.map(p => {
+                    const avail = shift.lines[p.id]?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
+                    return `<option value="${esc(p.id)}" ${p.id === r.product ? 'selected' : ''}>${esc(p.name)} · Disp: ${fmt(avail)} (${money(p.price)})</option>`
+                  }).join('')}
+                </select>
+                <input type="text" inputmode="numeric" data-cr-qty="${idx}" value="${esc(r.qty)}" placeholder="Cant." style="width:76px;text-align:center" required>
+                ${rows.length > 1 ? `<button type="button" class="btn sm ghost" data-cr-del="${idx}" style="color:var(--red);padding:4px 8px">✕</button>` : ''}
+              </div>`).join('')}
+          </div>
+          <label class="field">Tipo de cuenta
+            <select name="creditType" id="cr-type" required>
+              <option value="payroll_deduction" ${draft.creditType === 'payroll_deduction' ? 'selected' : ''}>Personal / Nómina (Descuento nómina)</option>
+              <option value="client_credit" ${draft.creditType === 'client_credit' ? 'selected' : ''}>Cliente / Mesa autorizada</option>
+            </select>
+          </label>
+          <label class="field">Nombre del responsable
+            <input name="debtor" id="cr-debtor" value="${esc(draft.debtor)}" placeholder="Ej: David (Contador) / José / Mesa 4" required>
+          </label>
+          <label class="field">¿Quién autoriza?
+            <input name="authorizedBy" id="cr-auth" value="${esc(draft.authorizedBy)}" placeholder="Ej: Dayana Torres / Autoconsumo nómina" required>
+          </label>
+          <label class="field">Observación (opcional)
+            <input name="note" id="cr-note" value="${esc(draft.note)}" placeholder="Opcional · Ej: Consumo en turno">
+          </label>
+        </div>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" data-cancel-credit>Cancelar</button>
+          <button type="submit" class="btn primary">${icon('check', 16)} Registrar (${rows.length})</button>
+        </div>
+      </form>`, true)
 
-  dlg.querySelector('[data-cancel-credit]').onclick = () => dlg.close()
-  dlg.querySelector('#credit-form').onsubmit = e => {
-    e.preventDefault()
-    const fd = new FormData(e.currentTarget)
-    const parsed = parseStrictQty(fd.get('qty'))
-    if (!parsed.ok || parsed.value < 1) return toast('Ingresa una cantidad entera mayor a 0.', true)
-    const prodId = String(fd.get('product'))
-    const creditType = String(fd.get('creditType') || 'payroll_deduction')
-    const debtor = String(fd.get('debtor') || '').trim()
-    const authorizedBy = String(fd.get('authorizedBy') || '').trim()
-    const extraNote = String(fd.get('note') || '').trim()
-    if (!debtor || !authorizedBy) return toast('Debes indicar el responsable y quién autoriza.', true)
+    const syncDraft = () => {
+      draft.creditType = dlg.querySelector('#cr-type')?.value || draft.creditType
+      draft.debtor = dlg.querySelector('#cr-debtor')?.value || ''
+      draft.authorizedBy = dlg.querySelector('#cr-auth')?.value || ''
+      draft.note = dlg.querySelector('#cr-note')?.value || ''
+    }
+    dlg.querySelector('[data-cancel-credit]').onclick = () => dlg.close()
+    dlg.querySelectorAll('[data-cr-prod]').forEach(sel => { sel.onchange = e => { rows[+sel.dataset.crProd].product = e.target.value } })
+    dlg.querySelectorAll('[data-cr-qty]').forEach(inp => { inp.oninput = e => { rows[+inp.dataset.crQty].qty = e.target.value } })
+    dlg.querySelectorAll('[data-cr-del]').forEach(btn => { btn.onclick = () => { syncDraft(); rows.splice(+btn.dataset.crDel, 1); mountCr() } })
+    dlg.querySelector('#btn-cr-add-row').onclick = () => {
+      syncDraft()
+      const used = new Set(rows.map(r => r.product))
+      const nextProd = sortedProds.find(p => !used.has(p.id)) || sortedProds[0]
+      rows.push({ product: nextProd?.id || '', qty: '1' })
+      mountCr()
+    }
 
-    let stockErr = ''
-    let savedAmount = 0
-    let savedProdName = ''
-    mutate((raw, { uid, nowIso }) => {
-      const avail = getLiveBarQty(raw, site.id, prodId)
-      const p = raw.products.find(x => x.id === prodId)
-      savedProdName = p?.name || prodId
-      if (parsed.value > avail) {
-        stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${savedProdName}. No puedes registrar ${fmt(parsed.value)} uds.`
-        return
+    dlg.querySelector('#credit-form').onsubmit = e => {
+      e.preventDefault()
+      syncDraft()
+      const merged = new Map()
+      for (const r of rows) {
+        const parsed = parseStrictQty(r.qty)
+        if (!parsed.ok || parsed.value < 1) return toast('Todas las cantidades deben ser enteros mayores a 0.', true)
+        merged.set(r.product, (merged.get(r.product) || 0) + parsed.value)
       }
-      const sh = raw.shifts.find(x => x.id === shift.id)
-      if (!sh || !p) return
-      const linePrice = Number(sh.lines[prodId]?.price ?? p.price ?? 0)
-      savedAmount = linePrice * parsed.value
-      const ts = nowIso()
+      const items = [...merged.entries()].map(([prodId, qty]) => ({ prodId, qty, prod: activeProds.find(p => p.id === prodId) }))
+      const debtor = draft.debtor.trim()
+      const authorizedBy = draft.authorizedBy.trim()
+      const extraNote = draft.note.trim()
+      if (!debtor || !authorizedBy) return toast('Debes indicar el responsable y quién autoriza.', true)
 
-      // Descontar inventario y registrar la cuenta por cobrar inmutable (no afecta el cuadre de la barra)
-      if (raw.stock[site.id]?.[prodId]) {
-        raw.stock[site.id][prodId].qty = Math.max(0, raw.stock[site.id][prodId].qty - parsed.value)
-        raw.stock[site.id][prodId].at = ts
-      }
-      if (sh.lines[prodId]?.final != null) {
-        sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final - parsed.value)
-        sh.lines[prodId].at = ts
-      }
-      sh.cash.receivables ??= []
-      sh.cash.receivables.unshift({
-        id: uid('rc'),
-        creditType,
-        debtor,
-        product: prodId,
-        productName: p.name,
-        qty: parsed.value,
-        unitPrice: linePrice,
-        note: `${creditType === 'payroll_deduction' ? 'Consumo nómina' : 'Crédito cliente'}: ${p.name} × ${parsed.value} ud(s)${extraNote ? ` · ${extraNote}` : ''}`,
-        authorizedBy,
-        registeredBy: view.me.name,
-        date: sh.date,
-        time: timeShort(ts),
-        at: ts,
-        amount: savedAmount
+      let stockErr = ''
+      let totalAmt = 0
+      mutate((raw, { uid, nowIso }) => {
+        for (const it of items) {
+          const avail = getLiveBarQty(raw, site.id, it.prodId)
+          if (it.qty > avail) {
+            stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${it.prod?.name || it.prodId}. No puedes registrar ${fmt(it.qty)} uds.`
+            return
+          }
+        }
+        const sh = raw.shifts.find(x => x.id === shift.id)
+        if (!sh) return
+        const ts = nowIso()
+        sh.cash.receivables ??= []
+        for (const it of items) {
+          const p = raw.products.find(x => x.id === it.prodId)
+          if (!p) continue
+          const linePrice = Number(sh.lines[it.prodId]?.price ?? p.price ?? 0)
+          const amt = linePrice * it.qty
+          totalAmt += amt
+          if (raw.stock[site.id]?.[it.prodId]) {
+            raw.stock[site.id][it.prodId].qty = Math.max(0, raw.stock[site.id][it.prodId].qty - it.qty)
+            raw.stock[site.id][it.prodId].at = ts
+          }
+          if (sh.lines[it.prodId]?.final != null) {
+            sh.lines[it.prodId].final = Math.max(0, sh.lines[it.prodId].final - it.qty)
+            sh.lines[it.prodId].at = ts
+          }
+          sh.cash.receivables.unshift({
+            id: uid('rc'),
+            creditType: draft.creditType,
+            debtor,
+            product: it.prodId,
+            productName: p.name,
+            qty: it.qty,
+            unitPrice: linePrice,
+            note: `${draft.creditType === 'payroll_deduction' ? 'Consumo nómina' : 'Crédito cliente'}: ${p.name} × ${it.qty} ud(s)${extraNote ? ` · ${extraNote}` : ''}`,
+            authorizedBy,
+            registeredBy: view.me.name,
+            date: sh.date,
+            time: timeShort(ts),
+            at: ts,
+            amount: amt
+          })
+        }
       })
-    })
-    if (stockErr) return toast(stockErr, true)
-    dlg.close()
-    haptic(30)
-    toast(`Cuenta por cobrar registrada a ${debtor} (${savedProdName} × ${parsed.value} = ${money(savedAmount)})`)
-    rerender()
+      if (stockErr) return toast(stockErr, true)
+      dlg.close()
+      haptic(30)
+      toast(`Cuenta por cobrar registrada a ${debtor} (${items.length} prod. = ${money(totalAmt)})`)
+      rerender()
+    }
   }
+  mountCr()
 }
 
 function openVisualEntradaModal(view, site, shift, rerender) {
@@ -884,143 +955,181 @@ function openVisualEntradaModal(view, site, shift, rerender) {
 function openSendTransferModal(view, rerender) {
   const mySiteId = view.me.locations[0]
   const mySite = view.sites.find(s => s.id === mySiteId) || { id: mySiteId, name: mySiteId }
-  // Sedes destino: todas las demás barras EXCLUYENDO la sede propia
   const otherSites = view.allBarLocations
     .filter(l => l.id !== mySiteId)
-    .map(l => {
-      const s = SITES.find(x => x.id === l.id)
-      return s || { id: l.id, name: l.name, color: '#38bdf8', logo: '' }
-    })
+    .map(l => SITES.find(x => x.id === l.id) || { id: l.id, name: l.name, color: '#38bdf8', logo: '' })
+
+  const myOpen = view.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+  const sortedProds = [...view.products.filter(p => p.active)].sort((a, b) => {
+    const qa = myOpen?.lines[a.id]?.final ?? view.stock[mySiteId]?.[a.id]?.qty ?? 0
+    const qb = myOpen?.lines[b.id]?.final ?? view.stock[mySiteId]?.[b.id]?.qty ?? 0
+    return (qb > 0 ? 1000000 : 0) + qb - ((qa > 0 ? 1000000 : 0) + qa)
+  })
 
   let chosenDest = otherSites[0]?.id || ''
-  const dlg = modal(`Salida de mercancía desde ${mySite.name}`, `
-    <form id="visual-tr-form" class="stack">
-      <div class="small muted">Origen automático: <strong style="color:${mySite.color || '#fff'}">Barra ${esc(mySite.name)}</strong></div>
-      <div class="stack" style="gap:8px">
-        <span class="small" style="font-weight:700">¿A qué discoteca vas a enviar?</span>
-        <div class="dest-logo-grid">
-          ${otherSites.map(s => `
-            <button type="button" class="dest-logo-btn ${s.id === chosenDest ? 'selected' : ''}" style="--dest-color:${s.color}" data-dest-site="${esc(s.id)}">
-              ${s.logo ? `<img src="../assets/logos/${esc(s.logo)}" alt="${esc(s.name)}">` : ''}
-              <span>${esc(s.name)}</span>
-            </button>`).join('')}
-        </div>
-      </div>
-      <div class="grid2">
-        <label class="field full">Producto (con tu stock disponible)
-          <select name="product" required>
-            ${view.products.map(p => {
-              const myShift = view.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
-              const avail = myShift?.lines[p.id]?.final ?? view.stock[mySiteId]?.[p.id]?.qty ?? 0
-              return `<option value="${esc(p.id)}">${esc(p.name)} · Disp: ${fmt(avail)} uds (${esc(p.category)})</option>`
-            }).join('')}
-          </select>
-        </label>
-        <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="12" required></label>
-        <label class="field">Motivo (opcional)<input name="reason" placeholder="Opcional · Ej: Apoyo en servicio"></label>
-      </div>
-      <div class="form-actions row">
-        <button type="button" class="btn ghost" data-cancel-vtr>Cancelar</button>
-        <button type="submit" class="btn primary">Registrar envío →</button>
-      </div>
-    </form>`, true)
+  let rows = [{ product: sortedProds[0]?.id || '', qty: '1' }]
+  let reasonDraft = ''
 
-  dlg.querySelector('[data-cancel-vtr]').onclick = () => dlg.close()
-  dlg.querySelectorAll('[data-dest-site]').forEach(btn => {
-    btn.onclick = () => {
-      chosenDest = btn.dataset.destSite
-      dlg.querySelectorAll('[data-dest-site]').forEach(b => b.classList.toggle('selected', b.dataset.destSite === chosenDest))
-    }
-  })
-  dlg.querySelector('#visual-tr-form').onsubmit = e => {
-    e.preventDefault()
-    if (!chosenDest) return toast('Selecciona la discoteca de destino.', true)
-    const fd = new FormData(e.currentTarget)
-    const parsed = parseStrictQty(fd.get('qty'))
-    if (!parsed.ok || parsed.value < 1) return toast('Ingresa una cantidad válida (número entero mayor a 0).', true)
-    const prodId = String(fd.get('product'))
-    const prod = view.products.find(x => x.id === prodId)
-    const myOpen = view.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
-    const myAvail = myOpen?.lines[prodId]?.final ?? view.stock[mySiteId]?.[prodId]?.qty ?? 0
-    if (parsed.value > myAvail) {
-      return toast(`Solo tienes ${fmt(myAvail)} uds disponibles de ${prod?.name || prodId}. No puedes enviar ${fmt(parsed.value)} uds.`, true)
-    }
-    const destObj = otherSites.find(s => s.id === chosenDest)
-    const reason = String(fd.get('reason') || '').trim() || 'Traslado entre barras'
-
-    // Paso 2: confirmación explícita antes de enviar
-    const conf = modal('Confirmar envío de traslado', `
-      <div class="stack">
-        <div class="notice warn">
-          <strong>¿Confirmas que vas a enviar este traslado?</strong><br>
-          Enviarás <strong>${esc(prod?.name || prodId)} × ${fmt(parsed.value)} uds</strong> desde <strong style="color:${mySite.color || '#fff'}">${esc(mySite.name)}</strong> hacia <strong style="color:${destObj?.color || '#fff'}">${esc(destObj?.name || chosenDest)}</strong>.
-        </div>
-        <div class="verify-row">
-          <div class="row" style="gap:12px">
-            ${productVisual(prod, view.categories.indexOf(prod?.category || 'Cervezas'))}
-            <div>
-              <strong>${esc(prod?.name || prodId)}</strong>
-              <div class="small muted">Cantidad: <strong style="color:#fff">${fmt(parsed.value)} uds</strong> · Motivo: ${esc(reason)}</div>
-            </div>
+  const mountSend = () => {
+    const dlg = modal(`Salida de mercancía desde ${mySite.name}`, `
+      <form id="visual-tr-form" class="stack">
+        <div class="small muted">Origen automático: <strong style="color:${mySite.color || '#fff'}">Barra ${esc(mySite.name)}</strong></div>
+        <div class="stack" style="gap:8px">
+          <span class="small" style="font-weight:700">¿A qué discoteca vas a enviar?</span>
+          <div class="dest-logo-grid">
+            ${otherSites.map(s => `
+              <button type="button" class="dest-logo-btn ${s.id === chosenDest ? 'selected' : ''}" style="--dest-color:${s.color}" data-dest-site="${esc(s.id)}">
+                ${s.logo ? `<img src="../assets/logos/${esc(s.logo)}" alt="${esc(s.name)}">` : ''}
+                <span>${esc(s.name)}</span>
+              </button>`).join('')}
           </div>
         </div>
-        <div class="form-actions row">
-          <button type="button" class="btn ghost" id="btn-tr-back">Cancelar</button>
-          <button type="button" class="btn primary" id="btn-tr-go">${icon('check', 16)} Sí, confirmar envío</button>
+        <div class="stack" style="gap:8px">
+          <div class="between">
+            <span class="small" style="font-weight:750">Productos a enviar (${rows.length})</span>
+            <button type="button" class="btn sm" id="btn-tr-add-row">${icon('plus', 14)} Otro producto</button>
+          </div>
+          ${rows.map((r, idx) => `
+            <div class="row" style="gap:8px;flex-wrap:nowrap;align-items:center">
+              <select data-tr-prod="${idx}" style="flex:1;min-width:0" required>
+                ${sortedProds.map(p => {
+                  const avail = myOpen?.lines[p.id]?.final ?? view.stock[mySiteId]?.[p.id]?.qty ?? 0
+                  return `<option value="${esc(p.id)}" ${p.id === r.product ? 'selected' : ''}>${esc(p.name)} · Disp: ${fmt(avail)} uds (${esc(p.category)})</option>`
+                }).join('')}
+              </select>
+              <input type="text" inputmode="numeric" data-tr-qty="${idx}" value="${esc(r.qty)}" placeholder="Cant." style="width:76px;text-align:center" required>
+              ${rows.length > 1 ? `<button type="button" class="btn sm ghost" data-tr-del="${idx}" style="color:var(--red);padding:4px 8px">✕</button>` : ''}
+            </div>`).join('')}
         </div>
-      </div>`)
-    conf.querySelector('#btn-tr-back').onclick = () => conf.close()
-    conf.querySelector('#btn-tr-go').onclick = () => {
-      let stockErr = ''
-      mutate((raw, { uid, nowIso }) => {
-        // N02: re-validar stock en vivo al confirmar envío (evita envíos con saldo desactualizado)
-        const liveAvail = getLiveBarQty(raw, mySiteId, prodId)
-        if (parsed.value > liveAvail) {
-          stockErr = `Stock actualizado: solo tienes ${fmt(liveAvail)} uds disponibles de ${prod?.name || prodId}. No puedes enviar ${fmt(parsed.value)} uds.`
-          return
+        <label class="field">Motivo (opcional)<input id="tr-reason-in" value="${esc(reasonDraft)}" placeholder="Opcional · Ej: Apoyo en servicio"></label>
+        <div class="form-actions row">
+          <button type="button" class="btn ghost" data-cancel-vtr>Cancelar</button>
+          <button type="submit" class="btn primary">Revisar envío (${rows.length}) →</button>
+        </div>
+      </form>`, true)
+
+    dlg.querySelector('[data-cancel-vtr]').onclick = () => dlg.close()
+    dlg.querySelector('#tr-reason-in').oninput = e => { reasonDraft = e.target.value }
+    dlg.querySelectorAll('[data-dest-site]').forEach(btn => {
+      btn.onclick = () => {
+        chosenDest = btn.dataset.destSite
+        dlg.querySelectorAll('[data-dest-site]').forEach(b => b.classList.toggle('selected', b.dataset.destSite === chosenDest))
+      }
+    })
+    dlg.querySelectorAll('[data-tr-prod]').forEach(sel => { sel.onchange = e => { rows[+sel.dataset.trProd].product = e.target.value } })
+    dlg.querySelectorAll('[data-tr-qty]').forEach(inp => { inp.oninput = e => { rows[+inp.dataset.trQty].qty = e.target.value } })
+    dlg.querySelectorAll('[data-tr-del]').forEach(btn => { btn.onclick = () => { rows.splice(+btn.dataset.trDel, 1); mountSend() } })
+    dlg.querySelector('#btn-tr-add-row').onclick = () => {
+      const used = new Set(rows.map(r => r.product))
+      const nextProd = sortedProds.find(p => !used.has(p.id)) || sortedProds[0]
+      rows.push({ product: nextProd?.id || '', qty: '1' })
+      mountSend()
+    }
+
+    dlg.querySelector('#visual-tr-form').onsubmit = e => {
+      e.preventDefault()
+      if (!chosenDest) return toast('Selecciona la discoteca de destino.', true)
+      const merged = new Map()
+      for (const r of rows) {
+        const parsed = parseStrictQty(r.qty)
+        if (!parsed.ok || parsed.value < 1) return toast('Ingresa cantidades válidas (enteros mayores a 0).', true)
+        merged.set(r.product, (merged.get(r.product) || 0) + parsed.value)
+      }
+      const items = [...merged.entries()].map(([prodId, qty]) => ({ prodId, qty, prod: view.products.find(x => x.id === prodId) }))
+      for (const it of items) {
+        const myAvail = myOpen?.lines[it.prodId]?.final ?? view.stock[mySiteId]?.[it.prodId]?.qty ?? 0
+        if (it.qty > myAvail) {
+          return toast(`Solo tienes ${fmt(myAvail)} uds disponibles de ${it.prod?.name || it.prodId}. No puedes enviar ${fmt(it.qty)} uds.`, true)
         }
-        const trId = uid('tr')
-        raw.transfers.unshift({
-          id: trId,
-          product: prodId,
-          qty: parsed.value,
-          from: mySiteId,
-          to: chosenDest,
-          status: 'transit',
-          reason,
-          sentBy: view.me.id,
-          sentAt: nowIso(),
-          receivedBy: null,
-          receivedAt: null
-        })
-        const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
-        if (originShift) {
-          raw.moves.unshift({
-            id: uid('mv'),
-            location: mySiteId,
-            product: prodId,
-            shift: originShift.id,
-            kind: 'transferOut',
-            qty: parsed.value,
-            at: nowIso(),
-            user: view.me.id,
-            reason: `Traslado enviado a ${chosenDest} (${trId})`
-          })
-          if (originShift.lines[prodId]?.final != null) {
-            originShift.lines[prodId].final = Math.max(0, originShift.lines[prodId].final - parsed.value)
+      }
+      const destObj = otherSites.find(s => s.id === chosenDest)
+      const reason = reasonDraft.trim() || 'Traslado entre barras'
+      const totalUds = items.reduce((a, x) => a + x.qty, 0)
+
+      // Paso 2: confirmación explícita con TODOS los productos
+      const conf = modal('Confirmar salida de mercancía', `
+        <div class="stack">
+          <div class="notice warn">
+            <strong>¿Confirmas que vas a enviar ${items.length} producto(s) (${fmt(totalUds)} uds)?</strong><br>
+            Desde <strong style="color:${mySite.color || '#fff'}">${esc(mySite.name)}</strong> hacia <strong style="color:${destObj?.color || '#fff'}">${esc(destObj?.name || chosenDest)}</strong>.
+          </div>
+          <div class="stack" style="gap:8px;max-height:280px;overflow-y:auto">
+            ${items.map(it => `
+              <div class="verify-row">
+                <div class="verify-item-head">
+                  ${productVisual(it.prod, view.categories.indexOf(it.prod?.category || 'Cervezas'))}
+                  <div>
+                    <strong>${esc(it.prod?.name || it.prodId)}</strong>
+                    <div class="small muted">Cantidad: <strong style="color:#fff">${fmt(it.qty)} uds</strong></div>
+                  </div>
+                </div>
+              </div>`).join('')}
+          </div>
+          <div class="small muted">Motivo: <strong>${esc(reason)}</strong></div>
+          <div class="form-actions row">
+            <button type="button" class="btn ghost" id="btn-tr-back">← Volver</button>
+            <button type="button" class="btn primary" id="btn-tr-go">${icon('check', 16)} Sí, confirmar envío</button>
+          </div>
+        </div>`, items.length > 1)
+      conf.querySelector('#btn-tr-back').onclick = () => mountSend()
+      conf.querySelector('#btn-tr-go').onclick = () => {
+        let stockErr = ''
+        mutate((raw, { uid, nowIso }) => {
+          // N02: re-validar stock en vivo de TODOS los productos antes de registrar cualquiera
+          for (const it of items) {
+            const liveAvail = getLiveBarQty(raw, mySiteId, it.prodId)
+            if (it.qty > liveAvail) {
+              stockErr = `Stock actualizado: solo tienes ${fmt(liveAvail)} uds disponibles de ${it.prod?.name || it.prodId}. No puedes enviar ${fmt(it.qty)} uds.`
+              return
+            }
           }
-        }
-        if (raw.stock[mySiteId]?.[prodId]) {
-          raw.stock[mySiteId][prodId].qty = Math.max(0, raw.stock[mySiteId][prodId].qty - parsed.value)
-          raw.stock[mySiteId][prodId].at = nowIso()
-        }
-      })
-      conf.close()
-      if (stockErr) return toast(stockErr, true)
-      toast(`Salida enviada hacia ${destObj?.name || chosenDest}. Le aparecerá enseguida en su barra.`)
-      rerender()
+          const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+          const ts = nowIso()
+          for (const it of items) {
+            const trId = uid('tr')
+            raw.transfers.unshift({
+              id: trId,
+              product: it.prodId,
+              qty: it.qty,
+              from: mySiteId,
+              to: chosenDest,
+              status: 'transit',
+              reason,
+              sentBy: view.me.id,
+              sentAt: ts,
+              receivedBy: null,
+              receivedAt: null
+            })
+            if (originShift) {
+              raw.moves.unshift({
+                id: uid('mv'),
+                location: mySiteId,
+                product: it.prodId,
+                shift: originShift.id,
+                kind: 'transferOut',
+                qty: it.qty,
+                at: ts,
+                user: view.me.id,
+                reason: `Traslado enviado a ${chosenDest} (${trId})`
+              })
+              if (originShift.lines[it.prodId]?.final != null) {
+                originShift.lines[it.prodId].final = Math.max(0, originShift.lines[it.prodId].final - it.qty)
+              }
+            }
+            if (raw.stock[mySiteId]?.[it.prodId]) {
+              raw.stock[mySiteId][it.prodId].qty = Math.max(0, raw.stock[mySiteId][it.prodId].qty - it.qty)
+              raw.stock[mySiteId][it.prodId].at = ts
+            }
+          }
+        })
+        conf.close()
+        if (stockErr) return toast(stockErr, true)
+        toast(`Salida enviada (${items.length} prod. · ${fmt(totalUds)} uds) hacia ${destObj?.name || chosenDest}.`)
+        rerender()
+      }
     }
   }
+  mountSend()
 }
 
 function openRequestTransferModal(view, rerender) {
