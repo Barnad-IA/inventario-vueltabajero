@@ -53,7 +53,8 @@ function openProofModal(title, proofImage, amount, ref, siteName) {
 const TRANSFER_LABELS = {
   requested: { txt: 'Solicitado', cls: 'info' },
   transit: { txt: 'En tránsito', cls: 'warn' },
-  received: { txt: 'Recibido', cls: 'ok' }
+  received: { txt: 'Recibido', cls: 'ok' },
+  cancelled: { txt: 'Cancelado / Devuelto', cls: 'bad' }
 }
 
 const REMIT_LABEL = rem => {
@@ -1337,12 +1338,93 @@ function confirmReceiveTransfer(view, trId, rerender) {
   }
 }
 
+function cancelOutgoingTransfer(view, trId, rerender) {
+  const tr = view.transfers.find(x => x.id === trId)
+  if (!tr || tr.status !== 'transit') return toast('Este traslado ya no está en camino.', true)
+  if (!view.me.locations.includes(tr.from)) return toast('Solo la barra que envió puede cancelar este traslado.', true)
+  const prod = view.products.find(x => x.id === tr.product)
+  const toSite = SITES.find(s => s.id === tr.to)
+
+  const dlg = openModal(`
+    <div class="modal-head">
+      <h3>↩ Regresó / Cancelar envío</h3>
+      <button type="button" class="close-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <form class="stack" id="form-cancel-tr">
+      <div class="notice warn">
+        ¿Confirmas que este producto <strong>regresó a tu barra</strong> y nunca fue recibido por <strong>${esc(toSite?.name || tr.to)}</strong>?
+      </div>
+      <div class="panel" style="padding:12px">
+        <div class="verify-item-head">
+          ${productVisual(prod, view.categories.indexOf(prod?.category || 'Licores'))}
+          <div>
+            <strong>${esc(prod?.name || tr.product)} × ${fmt(tr.qty)} uds</strong>
+            <div class="small muted">Había salido hacia: <strong style="color:${toSite?.color || '#fff'}">${esc(toSite?.name || tr.to)}</strong></div>
+          </div>
+        </div>
+      </div>
+      <label class="field">Motivo de la devolución / cancelación (obligatorio)
+        <input name="cancelReason" required placeholder="Ej: No lo necesitaron, volvió a la barra">
+      </label>
+      <div class="small muted">El traslado <strong>no se borra</strong>: quedará registrado como <em>Cancelado / Devuelto</em> con tu nombre, hora y motivo para trazabilidad de José y David, y las <strong>${fmt(tr.qty)} uds</strong> volverán automáticamente a tu disponible.</div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="btn-cancel-tr-no">Volver</button>
+        <button type="submit" class="btn primary">↩ Confirmar devolución a mi barra</button>
+      </div>
+    </form>`)
+
+  dlg.querySelector('#btn-cancel-tr-no').onclick = () => dlg.close()
+  dlg.querySelector('#form-cancel-tr').onsubmit = e => {
+    e.preventDefault()
+    const reason = String(new FormData(e.target).get('cancelReason') || '').trim()
+    if (!reason) return toast('Escribe el motivo por el cual regresó el producto.', true)
+    let conflict = false
+    mutate(raw => {
+      const target = raw.transfers.find(x => x.id === trId)
+      if (!target || target.status !== 'transit') {
+        conflict = true
+        return
+      }
+      target.status = 'cancelled'
+      target.cancelledBy = view.me.id
+      target.cancelledAt = nowIso()
+      target.cancelReason = reason
+      const fromShift = raw.shifts.find(s => s.location === target.from && s.status === 'open') || raw.shifts.find(s => s.location === target.from)
+      if (fromShift) {
+        if (!fromShift.lines[target.product]) {
+          const p = raw.products.find(x => x.id === target.product)
+          fromShift.lines[target.product] = { initial: 0, final: null, price: p?.price || 0, cost: p?.cost || 0, method: 'physical' }
+        }
+        raw.moves.unshift({
+          id: uid('mv'),
+          shift: fromShift.id,
+          location: target.from,
+          product: target.product,
+          kind: 'transferIn',
+          qty: target.qty,
+          note: `Devolución / envío cancelado hacia ${toSite?.name || target.to}: ${reason}`,
+          user: view.me.id,
+          at: nowIso()
+        })
+      }
+    })
+    dlg.close()
+    if (conflict) {
+      toast('La sede destino ya confirmó que llegó. Pídele que te haga una Salida de regreso.', true)
+    } else {
+      toast(`Envío cancelado. ${fmt(tr.qty)} uds de ${prod?.name || 'producto'} regresaron a tu stock disponible.`)
+    }
+    rerender()
+  }
+}
+
 function renderIncomingTransfersBanner(view) {
   if (view.role !== 'bar') return ''
   const mySiteId = view.me.locations[0]
   const incoming = view.transfers.filter(t => t.status === 'transit' && t.to === mySiteId)
+  const outgoing = view.transfers.filter(t => t.status === 'transit' && t.from === mySiteId)
   const openRequests = view.transfers.filter(t => t.status === 'requested' && t.to !== mySiteId)
-  if (!incoming.length && !openRequests.length) return ''
+  if (!incoming.length && !outgoing.length && !openRequests.length) return ''
 
   let html = ''
   if (incoming.length) {
@@ -1399,6 +1481,36 @@ function renderIncomingTransfersBanner(view) {
                   </div>
                 </div>
                 <button type="button" class="btn sm primary" data-fulfill-req="${esc(t.id)}">Enviar desde mi barra →</button>
+              </div>`
+          }).join('')}
+        </div>
+      </section>`
+  }
+
+  if (outgoing.length) {
+    html += `
+      <section class="panel stack" style="border-color:rgba(245,158,11,.35)">
+        <div class="between">
+          <div>
+            <span class="tag warn">Salidas en camino sin confirmar</span>
+            <h2 style="margin-top:6px">Enviaste mercancía a otra sede</h2>
+          </div>
+          <span class="tag warn">${outgoing.length} en camino</span>
+        </div>
+        <div class="stack" style="gap:10px">
+          ${outgoing.map(t => {
+            const p = view.products.find(x => x.id === t.product)
+            const toSite = SITES.find(s => s.id === t.to)
+            return `
+              <div class="verify-row">
+                <div class="verify-item-head">
+                  ${productVisual(p, view.categories.indexOf(p?.category || 'Licores'))}
+                  <div style="min-width:0">
+                    <strong>${esc(p?.name || t.product)} × ${fmt(t.qty)} uds</strong>
+                    <div class="small muted">Hacia: <strong style="color:${toSite?.color || '#fff'}">${esc(toSite?.name || t.to)}</strong> · ${esc(t.reason)}</div>
+                  </div>
+                </div>
+                <button type="button" class="btn sm ghost" data-cancel-outgoing="${esc(t.id)}">↩ Regresó / Cancelar envío</button>
               </div>`
           }).join('')}
         </div>
@@ -1999,6 +2111,10 @@ export function bindBoardEvents(ctx) {
     document.querySelectorAll('[data-accept-incoming]').forEach(btn => {
       btn.onclick = () => confirmReceiveTransfer(view, btn.dataset.acceptIncoming, rerender)
     })
+
+    document.querySelectorAll('[data-cancel-outgoing]').forEach(btn => {
+      btn.onclick = () => cancelOutgoingTransfer(view, btn.dataset.cancelOutgoing, rerender)
+    })
   }
 
   // Verificación ✓ / ✕ en Mi Barra
@@ -2538,15 +2654,20 @@ export function renderTransfersView(ctx) {
             ${view.transfers.length ? view.transfers.map(t => {
               const st = TRANSFER_LABELS[t.status] || { txt: t.status, cls: '' }
               const isDest = view.me.locations.includes(t.to)
+              const isOrigin = view.me.locations.includes(t.from)
               let actionBtn = `<span class="small ok">✓ Recibido ${t.receivedAt ? '· ' + timeShort(t.receivedAt) : ''}</span>`
-              if (t.status === 'requested') {
+              if (t.status === 'cancelled') {
+                actionBtn = `<span class="small bad">↩ Devuelto ${t.cancelledAt ? '· ' + timeShort(t.cancelledAt) : ''}${t.cancelReason ? ' · ' + esc(t.cancelReason) : ''}</span>`
+              } else if (t.status === 'requested') {
                 actionBtn = !isAdmin && !isDest
                   ? `<button type="button" class="btn sm primary" data-tr-fulfill="${esc(t.id)}">Enviar desde mi barra →</button>`
                   : '<span class="small info">Esperando barra con stock</span>'
               } else if (t.status === 'transit') {
                 actionBtn = isDest
                   ? `<button type="button" class="btn sm ok-btn" data-tr-receive="${esc(t.id)}">${icon('check', 14)} Confirmar que llegó</button>`
-                  : '<span class="small warn">Esperando confirmación en sede destino</span>'
+                  : (!isAdmin && isOrigin
+                    ? `<button type="button" class="btn sm ghost" data-tr-cancel="${esc(t.id)}">↩ Regresó / Cancelar envío</button>`
+                    : '<span class="small warn">Esperando confirmación en sede destino</span>')
               }
               return `<tr>
                 <td>
@@ -2608,6 +2729,10 @@ export function bindTransfersEvents(ctx) {
 
   document.querySelectorAll('[data-tr-receive]').forEach(btn => {
     btn.onclick = () => confirmReceiveTransfer(view, btn.dataset.trReceive, rerender)
+  })
+
+  document.querySelectorAll('[data-tr-cancel]').forEach(btn => {
+    btn.onclick = () => cancelOutgoingTransfer(view, btn.dataset.trCancel, rerender)
   })
 }
 
