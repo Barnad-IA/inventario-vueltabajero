@@ -167,6 +167,7 @@ export function renderPatiecitoMeserosView(ctx) {
           <button type="button" class="btn sm" id="pm-edit-prods">Productos (${selProds.length})</button>
           <button type="button" class="btn sm primary" id="pm-add-waiter">+ Mesero</button>
           <button type="button" class="btn sm" id="pm-summary">Total por producto</button>
+          <button type="button" class="btn sm" id="pm-export-excel">📥 Exportar Excel</button>
           <button type="button" class="btn sm danger" id="pm-new-night">↺ Nueva noche</button>
         </div>
       </div>
@@ -329,6 +330,59 @@ export function bindPatiecitoMeserosEvents(ctx) {
     saveLocalState(createInitialState(activeProds))
     toast('Planilla de meseros reiniciada para nueva noche')
     rerender()
+  }
+
+  const exportBtn = document.getElementById('pm-export-excel')
+  if (exportBtn) exportBtn.onclick = () => {
+    const q = v => `"${String(v ?? '').replaceAll('"', '""')}"`
+    const lines = []
+    const fecha = new Date().toISOString().slice(0, 10)
+    lines.push(['PLANILLA DE MESEROS - EL PATIECITO RETRO', fecha].map(q).join(','))
+    lines.push('')
+    lines.push(['RESUMEN POR MESERO'].map(q).join(','))
+    lines.push(['Mesero', 'Unidades', 'Total Despachado', 'Facturas Pagas', 'Pendiente'].map(q).join(','))
+    st.waiters.forEach(w => {
+      const c = calcWaiter(st, w, prodMap)
+      lines.push([w.name, c.uds, c.despacho, c.pagado, c.pendiente].map(q).join(','))
+    })
+    lines.push('')
+    lines.push(['DETALLE DE PRODUCTOS POR MESERO'].map(q).join(','))
+    lines.push(['Mesero', 'Producto', 'Cantidad', 'Valor Unitario', 'Total'].map(q).join(','))
+    st.waiters.forEach(w => {
+      st.selectedProductIds.forEach(pid => {
+        const p = prodMap[pid]
+        const qty = Number(w.qtyByProd?.[pid] || 0)
+        if (p && qty > 0) {
+          const uPrice = unitPriceForPatiecito(p)
+          lines.push([w.name, p.name, qty, uPrice, qty * uPrice].map(q).join(','))
+        }
+      })
+    })
+    lines.push('')
+    lines.push(['FACTURAS PAGAS / MESAS'].map(q).join(','))
+    lines.push(['Mesero', 'Mesa / Factura', 'Valor Pagado'].map(q).join(','))
+    st.waiters.forEach(w => {
+      ;(w.pagados || []).forEach(pg => {
+        lines.push([w.name, pg.mesa, Number(pg.amount || 0)].map(q).join(','))
+      })
+    })
+    lines.push('')
+    lines.push(['TOTAL CONSOLIDADO POR PRODUCTO'].map(q).join(','))
+    lines.push(['Producto', 'Total Unidades', 'Valor Total'].map(q).join(','))
+    st.selectedProductIds.forEach(pid => {
+      const p = prodMap[pid]
+      const qty = st.waiters.reduce((a, w) => a + Number(w.qtyByProd?.[pid] || 0), 0)
+      if (p && qty > 0) {
+        lines.push([p.name, qty, qty * unitPriceForPatiecito(p)].map(q).join(','))
+      }
+    })
+    const csv = '\uFEFF' + lines.join('\r\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `planilla-meseros-patiecito-${fecha}.csv`
+    a.click()
+    toast('Archivo Excel (CSV) descargado correctamente')
   }
 
   const sumBtn = document.getElementById('pm-summary')
