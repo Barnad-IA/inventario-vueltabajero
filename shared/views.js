@@ -122,7 +122,7 @@ function openDeliveryModal(view, siteId, rerender) {
         </div>
         <div class="table-wrap" style="max-height:340px;overflow-y:auto">
           <table>
-            <thead><tr><th>Producto</th><th>Categoría</th><th class="right">Cantidad</th></tr></thead>
+            <thead><tr><th>Producto</th><th class="right">Cantidad</th></tr></thead>
             <tbody>
               ${prods.map(p => {
                 const catIdx = view.categories.indexOf(p.category)
@@ -137,7 +137,6 @@ function openDeliveryModal(view, siteId, rerender) {
                       <div style="min-width:0"><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.subcat || p.size)}${isBeer ? ` · Caja ×${boxSize}` : ''}</div></div>
                     </div>
                   </td>
-                  <td class="small muted">${esc(p.category)}</td>
                   <td class="right">
                     <div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:nowrap">
                       ${isBeer ? `<button type="button" class="box-add-btn" data-add-box="${esc(p.id)}" data-box-qty="${boxSize}" title="Sumar 1 caja (${boxSize} uds)">+1 caja (×${boxSize})</button>` : ''}
@@ -168,16 +167,15 @@ function openDeliveryModal(view, siteId, rerender) {
         </div>
         <div class="table-wrap" style="max-height:340px;overflow-y:auto">
           <table>
-            <thead><tr><th>Producto</th><th>Categoría</th><th class="right">Cantidad a enviar</th></tr></thead>
+            <thead><tr><th>Producto</th><th class="right">Cantidad a enviar</th></tr></thead>
             <tbody>
               ${chosen.map(({ p, qty }) => `<tr>
                 <td>
-                  <div class="row" style="gap:10px;flex-wrap:nowrap">
+                  <div class="verify-item-head">
                     ${productVisual(p, view.categories.indexOf(p.category))}
-                    <div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.subcat || p.size)}</div></div>
+                    <div><strong>${esc(p.name)}</strong></div>
                   </div>
                 </td>
-                <td class="small muted">${esc(p.category)}</td>
                 <td class="right"><strong class="ok">${fmt(qty)} uds</strong></td>
               </tr>`).join('')}
             </tbody>

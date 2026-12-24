@@ -100,8 +100,8 @@ export const CATEGORY_HERO_IMAGE = {
 // [id, name, subcat, category, price, cost, min, warn, box, image]
 const SEED_PRODUCTS = [
   // CERVEZAS (6) — Águila y Club Colombia en cajas de 30; Corona y Stella en cajas de 24
-  ['vb-1',  'Águila Light x4',          'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '02_aguila_light.png'],
-  ['vb-2',  'Águila Original x4',       'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '03_aguila_original.png'],
+  ['vb-1',  'Águila Light',             'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '02_aguila_light.png'],
+  ['vb-2',  'Águila Original',          'Cervezas',    'Cervezas',    30000,  9500,   6, 16, 30, '03_aguila_original.png'],
   ['vb-3',  'Club Colombia',            'Cervezas',    'Cervezas',    10000,  3200,  10, 24, 30, '04_club_colombia.png'],
   ['vb-4',  'Corona 355 ml',            'Cervezas',    'Cervezas',    12000,  4500,  10, 24, 24, '01_corona.png'],
   ['vb-5',  'Stella Artois',            'Cervezas',    'Cervezas',    15000,  5000,   6, 16, 24, '05_stella_artois.png'],
@@ -122,9 +122,10 @@ const SEED_PRODUCTS = [
   ['vb-16', 'Antioqueño Verde',         'Aguardiente', 'Licores',    200000, 42000,   2,  5, 12, '16_aguardiente_antioqueno_verde.png'],
   ['vb-17', 'Amarillo de Manzanares',   'Aguardiente', 'Licores',    220000, 46000,   2,  5, 12, '17_aguardiente_amarillo_manzanares.png'],
 
-  // LICORES - TEQUILA (2)
+  // LICORES - TEQUILA (3)
   ['vb-18', 'José Cuervo Tradicional',  'Tequila',     'Licores',    270000, 92000,   1,  3, 12, '18_tequila_jose_cuervo_tradicional.png'],
   ['vb-19', 'Don Julio Reposado',       'Tequila',     'Licores',    650000,185000,   1,  2,  6, '19_tequila_don_julio_reposado.png'],
+  ['vb-43', 'Don Julio 70',             'Tequila',     'Licores',    750000,230000,   1,  2,  6, '19_tequila_don_julio_reposado.png'],
 
   // LICORES - VODKA (4)
   ['vb-20', 'Smirnoff Ice',             'Vodka',       'Licores',     20000,  5500,   4, 10, 24, '21_smirnoff_ice.png'],
@@ -252,13 +253,43 @@ function createSeedState() {
   }
 }
 
+/* Migración suave sin borrar datos en vivo: renombra Águila sin "x4" y asegura Don Julio 70 */
+function normalizeCatalog(state) {
+  if (!state?.products) return state
+  for (const p of state.products) {
+    if (p.id === 'vb-1' && p.name.includes('x4')) p.name = 'Águila Light'
+    if (p.id === 'vb-2' && p.name.includes('x4')) p.name = 'Águila Original'
+    if (p.id === 'vb-6') p.active = false
+  }
+  if (!state.products.some(p => p.id === 'vb-43')) {
+    const dj70 = {
+      id: 'vb-43', code: 'VB-043', name: 'Don Julio 70', size: 'Tequila', subcat: 'Tequila',
+      category: 'Licores', price: 750000, cost: 230000, min: 1, warn: 2, box: 6,
+      image: '19_tequila_don_julio_reposado.png', active: true
+    }
+    const idx19 = state.products.findIndex(p => p.id === 'vb-19')
+    if (idx19 >= 0) state.products.splice(idx19 + 1, 0, dj70)
+    else state.products.push(dj70)
+    for (const loc of (state.locations || [])) {
+      state.stock[loc.id] ??= {}
+      state.stock[loc.id]['vb-43'] ??= { qty: 0, at: nowIso() }
+    }
+    for (const sh of (state.shifts || [])) {
+      if (sh.status === 'open' && sh.lines && !sh.lines['vb-43']) {
+        sh.lines['vb-43'] = { initial: 0, final: 0, price: dj70.price, cost: dj70.cost, method: 'physical', at: nowIso() }
+      }
+    }
+  }
+  return state
+}
+
 export function loadRawState() {
   try {
     const raw = localStorage.getItem(INV_CONFIG.storageKey)
     if (raw) {
       const parsed = JSON.parse(raw)
       if (parsed && parsed.version === 8 && parsed.users && parsed.products && parsed.shifts) {
-        return parsed
+        return normalizeCatalog(parsed)
       }
     }
   } catch (_) {}
@@ -312,7 +343,7 @@ export function syncFromSupabase(onUpdated) {
       checkBroadcastAlert(remote)
       const local = loadRawState()
       if (!local.updatedAt || remote.updatedAt > local.updatedAt) {
-        localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(remote))
+        localStorage.setItem(INV_CONFIG.storageKey, JSON.stringify(normalizeCatalog(remote)))
         onUpdated?.()
         return true
       }
