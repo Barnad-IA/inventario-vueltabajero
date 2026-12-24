@@ -474,16 +474,15 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     }
     if (k === 'gift') {
       return `
-        <label class="field">¿Quién autoriza la cortesía?
+        <label class="field">¿Quién autoriza?
           <input name="giftAuthBy" id="gift-auth-input" placeholder="Ej: Dayana Torres / José" required>
         </label>
-        <label class="field">
-          <div class="between" style="gap:6px">
-            <span>¿Quién retira la cortesía?</span>
-            <button type="button" class="btn sm ghost" id="btn-same-person" style="padding:2px 8px;min-height:24px;font-size:.72rem">= Misma persona</button>
-          </div>
+        <label class="field">¿Quién retira?
           <input name="giftPickedBy" id="gift-picked-input" placeholder="Ej: Nombre de quien la recoge" required>
-        </label>`
+        </label>
+        <div class="full" style="display:flex;justify-content:flex-end;margin-top:-6px">
+          <button type="button" class="btn sm ghost" id="btn-same-person" style="min-height:30px;font-size:.76rem">↺ Misma persona (copiar nombre)</button>
+        </div>`
     }
     if (k === 'in') {
       return `
@@ -500,9 +499,8 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
   let currentKind = presetKind || 'buy'
   const buildBody = () => {
     const kindField = locked
-      ? `<input type="hidden" name="kind" value="${esc(currentKind)}">
-         <div class="field"><span class="small muted">Tipo seleccionado</span><div><span class="tag info">${esc(kindLabels[currentKind] || currentKind)}</span></div></div>`
-      : `<label class="field">Tipo de novedad
+      ? `<input type="hidden" name="kind" value="${esc(currentKind)}">`
+      : `<label class="field full">Tipo de novedad
           <select name="kind" id="qm-kind-select" required>
             ${locationId === 'el-centro' ? `<option value="buy" ${currentKind === 'buy' ? 'selected' : ''}>Recompra</option>` : ''}
             <option value="damage" ${currentKind === 'damage' ? 'selected' : ''}>Daño</option>
@@ -514,16 +512,16 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     return `
       <form id="quick-move-form" class="stack">
         <div class="grid2">
-          <label class="field full">Producto
+          ${kindField}
+          <label class="field">Producto
             <select name="product" id="qm-prod-select" required>
               ${activeProds.map(p => `<option value="${esc(p.id)}" ${p.id === selectedProdId ? 'selected' : ''}>${esc(p.name)} (${esc(p.category)})</option>`).join('')}
             </select>
           </label>
-          ${kindField}
           <label class="field">Cantidad (uds)<input name="qty" type="text" inputmode="numeric" value="1" required></label>
           ${renderKindExtras(currentKind, selectedProdId)}
           <label class="field full">Comentario / motivo ${reasonRequired ? '' : '(opcional)'}
-            <input name="reason" placeholder="${currentKind === 'damage' ? 'Opcional · Ej: Botella partida en servicio' : 'Ej: Autorizado por Dayana'}" ${reasonRequired ? 'required' : ''}>
+            <input name="reason" placeholder="${currentKind === 'damage' ? 'Opcional · Ej: Botella partida en servicio' : 'Opcional · Ej: Mesa VIP / evento'}" ${reasonRequired ? 'required' : ''}>
           </label>
         </div>
         <div class="form-actions row">
