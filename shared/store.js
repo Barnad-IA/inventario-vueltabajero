@@ -416,6 +416,7 @@ export function closeShiftAndCarryOver(raw, shiftId) {
   const nextDate = addDays(sh.date, 1)
   const alreadyOpen = raw.shifts.find(x => x.location === sh.location && x.status === 'open')
   if (!alreadyOpen) {
+    const carriedTotal = Object.values(nextLines).reduce((a, l) => a + Number(l.initial || 0), 0)
     const nextShift = {
       id: uid(`sh-${sh.location.slice(0, 4)}`),
       location: sh.location,
@@ -423,6 +424,8 @@ export function closeShiftAndCarryOver(raw, shiftId) {
       user: sh.user,
       status: 'open',
       initialDelivered: false,
+      carriedFromDate: sh.date,
+      carriedTotalUnits: carriedTotal,
       openedAt: closedAt,
       closedAt: null,
       lines: nextLines,
@@ -430,6 +433,9 @@ export function closeShiftAndCarryOver(raw, shiftId) {
       cash: {
         cashCounted: 0,
         voucher: 0,
+        voucherProofImage: null,
+        closureRegistered: false,
+        auditLog: [],
         transfers: [],
         discounts: [],
         payroll: [],

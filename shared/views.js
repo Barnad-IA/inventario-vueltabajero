@@ -1181,7 +1181,7 @@ function openStartClosingModal(site, shift, onProceed) {
           <label class="field">Referencia bancaria (opcional)
             <input name="remitRef" value="${esc(draft.remitRef)}" placeholder="Ej: NEQUI-001">
           </label>
-          <label class="field full">📸 Foto del comprobante de transferencia
+          <label class="field full">📸 Foto obligatoria del comprobante de transferencia${shift.cash?.remittance?.proofImage ? ' (ya cargada ✓ · puedes reemplazarla)' : ''}
             <input name="remitProof" type="file" accept="image/*" capture="environment">
           </label>
         </div>
@@ -1199,7 +1199,7 @@ function openStartClosingModal(site, shift, onProceed) {
           <label class="field full">💳 Total Datáfono (COP)
             <input name="voucher" type="text" inputmode="numeric" value="${esc(draft.voucher)}" required style="font-size:1.15rem;font-weight:800">
           </label>
-          <label class="field full">📸 Foto del cierre / tirilla del datáfono
+          <label class="field full">📸 Foto obligatoria del cierre / tirilla del datáfono${shift.cash?.voucherProofImage ? ' (ya cargada ✓ · puedes reemplazarla)' : ''}
             <input name="voucherProof" type="file" accept="image/*" capture="environment">
           </label>
         </div>
@@ -1235,6 +1235,9 @@ function openStartClosingModal(site, shift, onProceed) {
         draft.remitAmount = String(pRem.value)
         draft.remitRef = String(fd.get('remitRef') || '').trim()
         const file = form.remitProof?.files?.[0]
+        if (pRem.value > 0 && !file && !shift.cash?.remittance?.proofImage) {
+          return toast('Debes tomar o adjuntar la foto obligatoria del comprobante de transferencia.', true)
+        }
         let proofUrl = null
         if (file) {
           const btn = form.querySelector('[type=submit]')
@@ -1270,6 +1273,9 @@ function openStartClosingModal(site, shift, onProceed) {
         if (!pVouch.ok) return toast('Ingresa un monto válido de datáfono (sin negativos ni letras).', true)
         draft.voucher = String(pVouch.value)
         const file = form.voucherProof?.files?.[0]
+        if (pVouch.value > 0 && !file && !shift.cash?.voucherProofImage) {
+          return toast('Debes tomar o adjuntar la foto obligatoria del cierre / tirilla del datáfono.', true)
+        }
         let vProofUrl = null
         if (file) {
           const btn = form.querySelector('[type=submit]')
@@ -1282,6 +1288,7 @@ function openStartClosingModal(site, shift, onProceed) {
           if (sh) {
             sh.cash.voucher = pVouch.value
             if (vProofUrl) sh.cash.voucherProofImage = vProofUrl
+            sh.cash.closureRegistered = true
           }
         })
         dlg.close()
@@ -1416,9 +1423,20 @@ export function renderBoardView(ctx) {
     const activeBizDate = openShift?.date || businessDateBogota()
     const totalBarStock = (openShift?.summary?.sheet || []).reduce((a, r) => a + (r.initial || 0) + (r.final || 0) + (r.in || 0) + (r.buy || 0) + (r.transferIn || 0), 0)
     const hasBarActivity = totalBarStock > 0
+    const carriedBanner = (openShift && openShift.carriedFromDate && !openShift.initialDelivered) ? (() => {
+      const sheet = openShift.summary?.sheet || []
+      const byCat = view.categories.map(c => `${c}: ${fmt(sheet.filter(r => r.category === c).reduce((a, r) => a + (r.initial || 0), 0))}`).join(' · ')
+      const totCar = sheet.reduce((a, r) => a + (r.initial || 0), 0)
+      return `
+        <div class="notice ok stack" style="gap:4px">
+          <strong>✓ Cierre del ${dateShort(openShift.carriedFromDate)} guardado · Nueva jornada lista</strong>
+          <span class="small">Te quedaron <strong>${fmt(totCar)} unidades</strong> en barra (${byCat}). Este saldo ya quedó guardado y se sumará automáticamente al inventario inicial que te envíe José.</span>
+        </div>`
+    })() : ''
 
     return `
       <div class="stack">
+        ${carriedBanner}
         ${renderBarAuditAlerts(view)}
         ${renderIncomingTransfersBanner(view)}
         ${renderPendingDeliveriesBanner(view)}
@@ -1908,12 +1926,12 @@ export function renderSheetView(ctx) {
                       : `<strong class="${cls}">${fmt(r.final)}</strong>`}
                   </td>
                   <td>
-                    ${editable
+                    ${editable && r.category === 'Cervezas'
                       ? `<select data-method-prod="${esc(r.product)}" style="min-height:34px;padding:4px 8px;font-size:.78rem">
                           <option value="physical" ${r.method === 'physical' ? 'selected' : ''}>Físico</option>
                           <option value="caps" ${r.method === 'caps' ? 'selected' : ''}>Tapitas</option>
                         </select>`
-                      : `<span class="tag">${r.method === 'caps' ? 'Tapitas' : 'Físico'}</span>`}
+                      : `<span class="tag">${r.category === 'Cervezas' && r.method === 'caps' ? 'Tapitas' : 'Físico'}</span>`}
                   </td>
                 </tr>`
               }).join('')}
@@ -1945,7 +1963,22 @@ export function bindSheetEvents(ctx) {
   const sheetBackBar = document.getElementById('btn-sheet-back-bar')
   if (sheetBackBar) sheetBackBar.onclick = () => { uiState.tab = 'mi-barra'; history.replaceState(null, '', '#mi-barra'); rerender() }
   const sheetFinish = document.getElementById('btn-sheet-finish')
-  if (sheetFinish) sheetFinish.onclick = () => { uiState.tab = 'caja'; history.replaceState(null, '', '#caja'); rerender() }
+  if (sheetFinish) {
+    sheetFinish.onclick = () => {
+      const curShift = view.shifts.find(sh => sh.id === uiState.shiftId)
+      const negs = (curShift?.summary?.sheet || []).filter(r => r.issue)
+      if (negs.length) {
+        return toast(`Corrige antes de seguir: ${negs.map(r => r.name).slice(0, 3).join(', ')} tiene(n) conteo final mayor al disponible.`, true)
+      }
+      const pendingIn = (view.transfers || []).filter(t => t.status === 'transit' && t.to === uiState.location)
+      if (pendingIn.length) {
+        return toast(`Tienes ${pendingIn.length} traslado(s) en camino sin confirmar. Confírmalos primero en Mi Barra.`, true)
+      }
+      uiState.tab = 'caja'
+      history.replaceState(null, '', '#caja')
+      rerender()
+    }
+  }
 
   const locEl = document.getElementById('sheet-loc')
   const shEl = document.getElementById('sheet-shift')
@@ -2195,7 +2228,23 @@ function openCashDetailCapsule(view, shift, kind) {
   const siteLabel = site?.name || shift.location
   const c = shift.cash || {}
 
-  if (kind === 'payroll') {
+  if (kind === 'voucher') {
+    modal(`Detalle de Datáfono · ${siteLabel}`, `
+      <div class="stack">
+        <div class="detail-capsule">
+          <div class="between">
+            <strong>Total Datáfono reportado</strong>
+            <strong class="money ok">${money(c.voucher || 0)}</strong>
+          </div>
+          <div class="small muted">Sede: <strong>${esc(siteLabel)}</strong> · Jornada: <strong>${dateShort(shift.date)}</strong></div>
+        </div>
+        ${c.voucherProofImage ? `
+          <div class="stack" style="gap:6px">
+            <div class="eyebrow">Foto de la tirilla / cierre de datáfono</div>
+            <img class="proof-img" src="${esc(c.voucherProofImage)}" alt="Comprobante de datáfono">
+          </div>` : `<div class="notice warn">No se adjuntó foto de la tirilla del datáfono en esta jornada.</div>`}
+      </div>`)
+  } else if (kind === 'payroll') {
     const list = c.payroll || []
     modal(`Detalle de Nómina · ${siteLabel}`, `
       <div class="stack">
@@ -2313,7 +2362,22 @@ export function renderCashView(ctx) {
           <div class="metric highlight"><span>Remesa a Dayana</span><strong class="money warn">${money(s.transferBalanceDue)}</strong><small><span class="tag ${rem.cls}">${rem.txt}</span></small></div>
         </div>
 
-        ${canEditCash ? `
+        ${canEditCash ? (shift.cash.closureRegistered ? `
+          <div class="panel stack">
+            <div class="between">
+              <div>
+                <span class="tag ok" style="margin-bottom:6px">✓ Registrado en Cierre Guiado</span>
+                <h2>Valores de caja bloqueados</h2>
+                <p class="small muted">Para modificar Efectivo o Datáfono ya declarados debes indicar el motivo exacto del cambio (quedará en auditoría).</p>
+              </div>
+              <button type="button" class="btn sm" id="btn-correct-cash">✎ Corregir valor (con motivo)</button>
+            </div>
+            <div class="cash-direct-grid">
+              <div class="metric"><span>💵 Efectivo contado</span><strong class="money">${money(s.cashCounted)}</strong><small>Bloqueado</small></div>
+              <div class="metric"><span>💳 Datáfono</span><strong class="money">${money(s.voucher)}</strong><small>${shift.cash.voucherProofImage ? 'Con foto ✓' : 'Sin foto'}</small></div>
+              <div class="metric"><span>📲 Transferencias</span><strong class="money">${money(s.transfersTotal)}</strong><small>${shift.cash.remittance?.proofImage ? 'Con foto ✓' : 'Sin foto'}</small></div>
+            </div>
+          </div>` : `
           <form class="panel stack" id="direct-cash-form">
             <div class="between">
               <div>
@@ -2343,7 +2407,7 @@ export function renderCashView(ctx) {
               </label>
               <button type="submit" class="btn primary" style="align-self:flex-end;min-height:42px">${icon('check', 16)} Guardar efectivo y datáfono</button>
             </div>
-          </form>` : ''}
+          </form>`) : ''}
 
         <div class="grid2">
           <div class="panel stack">
@@ -2353,7 +2417,10 @@ export function renderCashView(ctx) {
             <div class="table-wrap">
               <table>
                 <tbody>
-                  <tr><td>Datáfono (equipo empresarial)</td><td class="right money"><strong>${money(s.voucher)}</strong></td></tr>
+                  <tr class="clickable-row" data-cash-detail="voucher">
+                    <td>Datáfono (equipo empresarial)<span class="capsule-pill">Ver detalle</span></td>
+                    <td class="right money"><strong>${money(s.voucher)}</strong></td>
+                  </tr>
                   <tr class="clickable-row" data-cash-detail="transfers">
                     <td>Transferencias de barras (${(shift.cash.transfers || []).length})<span class="capsule-pill">Ver detalle</span></td>
                     <td class="right money"><strong>${money(s.transfersTotal)}</strong></td>
@@ -2405,6 +2472,58 @@ export function renderCashView(ctx) {
             </div>
           </div>
         </div>
+
+        <div class="panel stack">
+          <div class="between">
+            <div>
+              <h2>Movimientos y revisión del cuadre</h2>
+              <p class="small muted">Consulta de forma resumida (Inicial → Final) o detallada cada novedad que afecta el cuadre de esta barra.</p>
+            </div>
+            <div class="bar-pills">
+              <button type="button" class="bar-pill ${(uiState.cashMovesTab || 'summary') === 'summary' ? 'active' : ''}" data-cash-mv-tab="summary">Resumido (Inicial → Final)</button>
+              <button type="button" class="bar-pill ${uiState.cashMovesTab === 'detail' ? 'active' : ''}" data-cash-mv-tab="detail">Detallado (Novedades y auditoría)</button>
+            </div>
+          </div>
+          ${(uiState.cashMovesTab || 'summary') === 'summary' ? (() => {
+            const activeRows = s.sheet.filter(r => r.initial > 0 || r.final > 0 || r.total > 0 || r.sold > 0)
+            return activeRows.length ? `
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Producto</th><th class="right">Inicial</th><th class="right">Final</th><th class="right">Vendido</th><th class="right">Valor</th></tr></thead>
+                  <tbody>
+                    ${activeRows.map(r => `<tr>
+                      <td><strong>${esc(r.name)}</strong></td>
+                      <td class="right">${fmt(r.initial + r.in + r.buy + r.transferIn)}</td>
+                      <td class="right">${fmt(r.final)}</td>
+                      <td class="right ${r.issue ? 'bad' : 'ok'}"><strong>${fmt(r.sold)}</strong></td>
+                      <td class="right money"><strong>${money(r.amount)}</strong></td>
+                    </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>` : '<div class="small muted">Sin productos con movimiento en esta jornada.</div>'
+          })() : (() => {
+            const shMoves = (view.moves || []).filter(m => m.shift === shift.id)
+            const logs = shift.cash.auditLog || []
+            const kindTxt = { in: 'Entrada Bodega', buy: 'Recompra', transferIn: 'Entrada Sede', transferOut: 'Salida Sede', damage: 'Daño', gift: 'Cortesía' }
+            return `
+              <div class="stack" style="gap:8px">
+                ${shMoves.length ? shMoves.map(m => {
+                  const p = view.products.find(x => x.id === m.product)
+                  return `<div class="between small" style="padding:8px 10px;border:1px solid var(--line);border-radius:10px">
+                    <span><span class="tag info">${esc(kindTxt[m.kind] || m.kind)}</span> <strong>${esc(p?.name || m.product)} × ${fmt(m.qty)}</strong> · <span class="muted">${esc(m.reason || '')}</span></span>
+                    <span class="muted">${timeShort(m.at)}</span>
+                  </div>`
+                }).join('') : '<div class="small muted">Sin novedades de inventario (entradas, salidas, daños o cortesías) en esta jornada.</div>'}
+                ${logs.length ? `
+                  <div class="eyebrow" style="margin-top:6px">Correcciones de caja registradas (con motivo)</div>
+                  ${logs.map(l => `
+                    <div class="between small" style="padding:8px 10px;border:1px solid rgba(250,204,21,.35);border-radius:10px">
+                      <span><strong>${esc(l.field)}</strong>: ${money(l.from)} → <strong class="warn">${money(l.to)}</strong> · Motivo: "${esc(l.reason)}"</span>
+                      <span class="muted">${esc(l.by)} · ${timeShort(l.at)}</span>
+                    </div>`).join('')}` : ''}
+              </div>`
+          })()}
+        </div>
       ` : '<div class="empty">No hay jornadas para mostrar.</div>'}
     </div>`
 }
@@ -2423,6 +2542,55 @@ export function bindCashEvents(ctx) {
   document.querySelectorAll('[data-cash-detail]').forEach(row => {
     row.onclick = () => openCashDetailCapsule(view, shift, row.dataset.cashDetail)
   })
+
+  // Pestañas Resumido / Detallado dentro de Mi Caja y Cierre
+  document.querySelectorAll('[data-cash-mv-tab]').forEach(btn => {
+    btn.onclick = () => { uiState.cashMovesTab = btn.dataset.cashMvTab; rerender() }
+  })
+
+  // Corregir valores bloqueados (exige motivo obligatorio y guarda auditoría)
+  const correctBtn = document.getElementById('btn-correct-cash')
+  if (correctBtn) {
+    correctBtn.onclick = () => {
+      formModal('Corregir valor de caja (con motivo)', `
+        <div class="notice warn full small">Este cambio quedará registrado en la auditoría de la jornada con tu nombre, hora y motivo.</div>
+        <label class="field">Campo a corregir
+          <select name="field" required>
+            <option value="cashCounted">Efectivo contado (actual: ${money(shift.cash.cashCounted || 0)})</option>
+            <option value="voucher">Datáfono (actual: ${money(shift.cash.voucher || 0)})</option>
+          </select>
+        </label>
+        <label class="field">Nuevo valor (COP)
+          <input name="newValue" type="text" inputmode="numeric" required placeholder="Ej: 450000">
+        </label>
+        <label class="field full">Motivo obligatorio del cambio
+          <input name="reason" required placeholder="Ej: Error de digitación / faltó sumar una tirilla">
+        </label>
+      `, data => {
+        const parsed = parseStrictQty(data.newValue)
+        if (!parsed.ok) throw new Error('Ingresa un número entero positivo válido (sin negativos ni letras).')
+        const reason = String(data.reason || '').trim()
+        if (reason.length < 4) throw new Error('Debes escribir un motivo claro para autorizar la corrección.')
+        mutate((raw, { nowIso }) => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          if (!sh) return
+          const prev = Number(sh.cash[data.field] || 0)
+          sh.cash[data.field] = parsed.value
+          sh.cash.auditLog ??= []
+          sh.cash.auditLog.unshift({
+            field: data.field === 'voucher' ? 'Datáfono' : 'Efectivo contado',
+            from: prev,
+            to: parsed.value,
+            reason,
+            by: view.me.name,
+            at: nowIso()
+          })
+        })
+        toast('Corrección guardada y registrada en auditoría')
+        rerender()
+      }, 'Guardar corrección')
+    }
+  }
 
   const directForm = document.getElementById('direct-cash-form')
   if (directForm) {
