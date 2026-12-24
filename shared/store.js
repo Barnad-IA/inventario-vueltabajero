@@ -128,7 +128,7 @@ const SEED_PRODUCTS = [
   ['vb-43', 'Don Julio 70',             'Tequila',     'Licores',    750000,230000,   1,  2,  6, '43_tequila_don_julio_70.png'],
 
   // LICORES - VODKA (4)
-  ['vb-20', 'Smirnoff Ice',             'Vodka',       'Licores',     20000,  5500,   4, 10, 24, '21_smirnoff_ice.png'],
+  ['vb-20', 'Smirnoff Ice',             'Cervezas',    'Cervezas',     20000,  5500,   4, 10, 24, '21_smirnoff_ice.png'],
   ['vb-21', 'Vodka Lulo 700 ml',        'Vodka',       'Licores',    250000, 38000,   1,  3, 12, '22_vodka_lulo.png'],
   ['vb-22', 'Smirnoff Tamarindo',       'Vodka',       'Licores',    250000, 38000,   1,  3, 12, '23_smirnoff_tamarindo.png'],
   ['vb-23', 'Vodka Smirnoff',           'Vodka',       'Licores',    280000, 36000,   1,  3, 12, '20_vodka_smirnoff.png'],
@@ -261,6 +261,7 @@ function normalizeCatalog(state) {
     if (p.id === 'vb-1' && p.name.includes('x4')) p.name = 'Águila Light'
     if (p.id === 'vb-2' && p.name.includes('x4')) p.name = 'Águila Original'
     if (p.id === 'vb-6') p.active = false
+    if (p.id === 'vb-20') { p.category = 'Cervezas'; p.subcat = 'Cervezas'; p.size = 'Cervezas' }
     if (p.id === 'vb-43') p.image = '43_tequila_don_julio_70.png'
   }
   if (!state.products.some(p => p.id === 'vb-43')) {
