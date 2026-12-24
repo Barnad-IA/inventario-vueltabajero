@@ -2,7 +2,7 @@
    Service Worker — Inventario Grupo Vueltabajero (PWA + Offline + Push)
    ===================================================================== */
 
-const CACHE_NAME = 'vb-inv-v27'
+const CACHE_NAME = 'vb-inv-v28'
 const CORE_ASSETS = [
   '/',
   '/index.html',

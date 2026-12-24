@@ -735,6 +735,118 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
   mountQm()
 }
 
+function openInternalCreditModal(view, site, shift, rerender) {
+  const activeProds = view.products.filter(p => p.active)
+  const sortedProds = [...activeProds].sort((a, b) => {
+    const qa = shift.lines[a.id]?.final ?? view.stock[site.id]?.[a.id]?.qty ?? 0
+    const qb = shift.lines[b.id]?.final ?? view.stock[site.id]?.[b.id]?.qty ?? 0
+    return (qb > 0 ? 1000000 : 0) + qb - ((qa > 0 ? 1000000 : 0) + qa)
+  })
+
+  const dlg = modal(`Cuenta por Cobrar / Consumo Interno · ${site.name}`, `
+    <form id="credit-form" class="stack">
+      <div class="notice info small">
+        <strong>Control interno (no descuadra la barra):</strong> descuenta el producto del inventario y crea una <strong>Cuenta por Cobrar inmutable</strong> con hora y responsable para que Contabilidad la descuente en nómina o la cobre.
+      </div>
+      <div class="grid2">
+        <label class="field">Producto (con tu stock)
+          <select name="product" required>
+            ${sortedProds.map(p => {
+              const avail = shift.lines[p.id]?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
+              return `<option value="${esc(p.id)}">${esc(p.name)} · Disp: ${fmt(avail)} (${money(p.price)})</option>`
+            }).join('')}
+          </select>
+        </label>
+        <label class="field">Cantidad (uds)
+          <input name="qty" type="text" inputmode="numeric" value="1" required>
+        </label>
+        <label class="field">Tipo de cuenta
+          <select name="creditType" required>
+            <option value="payroll_deduction">Personal / Nómina (Descuento nómina)</option>
+            <option value="client_credit">Cliente / Mesa autorizada</option>
+          </select>
+        </label>
+        <label class="field">Nombre del responsable
+          <input name="debtor" placeholder="Ej: David (Contador) / José / Mesa 4" required>
+        </label>
+        <label class="field">¿Quién autoriza?
+          <input name="authorizedBy" placeholder="Ej: Dayana Torres / Autoconsumo nómina" required>
+        </label>
+        <label class="field">Observación (opcional)
+          <input name="note" placeholder="Opcional · Ej: Consumo en turno">
+        </label>
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" data-cancel-credit>Cancelar</button>
+        <button type="submit" class="btn primary">${icon('check', 16)} Registrar Cuenta por Cobrar</button>
+      </div>
+    </form>`, true)
+
+  dlg.querySelector('[data-cancel-credit]').onclick = () => dlg.close()
+  dlg.querySelector('#credit-form').onsubmit = e => {
+    e.preventDefault()
+    const fd = new FormData(e.currentTarget)
+    const parsed = parseStrictQty(fd.get('qty'))
+    if (!parsed.ok || parsed.value < 1) return toast('Ingresa una cantidad entera mayor a 0.', true)
+    const prodId = String(fd.get('product'))
+    const creditType = String(fd.get('creditType') || 'payroll_deduction')
+    const debtor = String(fd.get('debtor') || '').trim()
+    const authorizedBy = String(fd.get('authorizedBy') || '').trim()
+    const extraNote = String(fd.get('note') || '').trim()
+    if (!debtor || !authorizedBy) return toast('Debes indicar el responsable y quién autoriza.', true)
+
+    let stockErr = ''
+    let savedAmount = 0
+    let savedProdName = ''
+    mutate((raw, { uid, nowIso }) => {
+      const avail = getLiveBarQty(raw, site.id, prodId)
+      const p = raw.products.find(x => x.id === prodId)
+      savedProdName = p?.name || prodId
+      if (parsed.value > avail) {
+        stockErr = `Solo tienes ${fmt(avail)} uds disponibles de ${savedProdName}. No puedes registrar ${fmt(parsed.value)} uds.`
+        return
+      }
+      const sh = raw.shifts.find(x => x.id === shift.id)
+      if (!sh || !p) return
+      const linePrice = Number(sh.lines[prodId]?.price ?? p.price ?? 0)
+      savedAmount = linePrice * parsed.value
+      const ts = nowIso()
+
+      // Descontar inventario y registrar la cuenta por cobrar inmutable (no afecta el cuadre de la barra)
+      if (raw.stock[site.id]?.[prodId]) {
+        raw.stock[site.id][prodId].qty = Math.max(0, raw.stock[site.id][prodId].qty - parsed.value)
+        raw.stock[site.id][prodId].at = ts
+      }
+      if (sh.lines[prodId]?.final != null) {
+        sh.lines[prodId].final = Math.max(0, sh.lines[prodId].final - parsed.value)
+        sh.lines[prodId].at = ts
+      }
+      sh.cash.receivables ??= []
+      sh.cash.receivables.unshift({
+        id: uid('rc'),
+        creditType,
+        debtor,
+        product: prodId,
+        productName: p.name,
+        qty: parsed.value,
+        unitPrice: linePrice,
+        note: `${creditType === 'payroll_deduction' ? 'Consumo nómina' : 'Crédito cliente'}: ${p.name} × ${parsed.value} ud(s)${extraNote ? ` · ${extraNote}` : ''}`,
+        authorizedBy,
+        registeredBy: view.me.name,
+        date: sh.date,
+        time: timeShort(ts),
+        at: ts,
+        amount: savedAmount
+      })
+    })
+    if (stockErr) return toast(stockErr, true)
+    dlg.close()
+    haptic(30)
+    toast(`Cuenta por cobrar registrada a ${debtor} (${savedProdName} × ${parsed.value} = ${money(savedAmount)})`)
+    rerender()
+  }
+}
+
 function openVisualEntradaModal(view, site, shift, rerender) {
   const mySiteId = site.id
   const otherSites = view.allBarLocations
@@ -1592,9 +1704,10 @@ export function renderBoardView(ctx) {
           ${openShift ? `
             <div class="stack" style="gap:8px">
               <div class="eyebrow">Movimientos y novedades de la noche</div>
-              <div class="novelty-bar ${site.id === 'el-centro' ? 'cols-5' : ''}">
+              <div class="novelty-bar">
                 <button type="button" class="novelty-btn" id="btn-quick-entrada"><span>Entrada</span><small>Bodega u otra sede</small></button>
                 <button type="button" class="novelty-btn" id="btn-quick-salida"><span>Salida</span><small>Enviar a otra sede</small></button>
+                <button type="button" class="novelty-btn" id="btn-quick-credit"><span>Consumo / Cartera</span><small>Nómina o cuenta por cobrar</small></button>
                 ${site.id === 'el-centro' ? `<button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span><small>Compra emergencia</small></button>` : ''}
                 <button type="button" class="novelty-btn" data-quick-move="gift"><span>Cortesía</span><small>Obsequio autorizado</small></button>
                 <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span><small>Cerveza / Licor</small></button>
@@ -1766,6 +1879,9 @@ export function bindBoardEvents(ctx) {
 
     const qSalida = document.getElementById('btn-quick-salida')
     if (qSalida) qSalida.onclick = () => openSendTransferModal(view, rerender)
+
+    const qCredit = document.getElementById('btn-quick-credit')
+    if (qCredit && openShift) qCredit.onclick = () => openInternalCreditModal(view, site, openShift, rerender)
 
     document.querySelectorAll('[data-fulfill-req]').forEach(btn => {
       btn.onclick = () => fulfillTransferRequest(view, btn.dataset.fulfillReq, rerender)
@@ -2442,18 +2558,21 @@ function openCashDetailCapsule(view, shift, kind) {
       </div>`)
   } else if (kind === 'receivables') {
     const list = c.receivables || []
-    modal(`Detalle de Cartera (Cuentas por cobrar) · ${siteLabel}`, `
+    modal(`Cuentas por Cobrar y Consumo Interno · ${siteLabel}`, `
       <div class="stack">
         ${list.length ? list.map(item => `
           <div class="detail-capsule">
             <div class="between">
-              <strong>${esc(item.debtor)}</strong>
+              <div class="row" style="gap:8px">
+                <strong>${esc(item.debtor)}</strong>
+                ${item.creditType === 'payroll_deduction' ? `<span class="tag warn">Descuento Nómina</span>` : item.creditType === 'client_credit' ? `<span class="tag info">Cliente</span>` : ''}
+              </div>
               <strong class="money bad">${money(item.amount)}</strong>
             </div>
             <div class="small muted">${esc(item.note || 'Saldo pendiente')}</div>
-            <div class="small muted">Autorizó: <strong>${esc(item.authorizedBy || '—')}</strong> · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
+            <div class="small muted">Autorizó: <strong>${esc(item.authorizedBy || '—')}</strong>${item.registeredBy ? ` · Registró: <strong>${esc(item.registeredBy)}</strong>` : ''} · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
             ${item.proofImage ? `<img class="proof-img" style="margin-top:6px;max-height:220px" src="${esc(item.proofImage)}" alt="Foto soporte cartera">` : ''}
-          </div>`).join('') : '<div class="empty">No hay cuentas por cobrar en esta jornada.</div>'}
+          </div>`).join('') : '<div class="empty">No hay cuentas por cobrar ni consumos internos en esta jornada.</div>'}
       </div>`)
   } else if (kind === 'transfers') {
     const list = c.transfers || []
