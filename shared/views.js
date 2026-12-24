@@ -2794,6 +2794,22 @@ function openCashDetailCapsule(view, shift, kind) {
             <div class="small muted">Sede: <strong>${esc(siteLabel)}</strong> · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
           </div>`).join('') : '<div class="empty">No hubo descuentos registrados en esta jornada.</div>'}
       </div>`)
+  } else if (kind === 'reservations') {
+    const list = c.reservations || []
+    modal(`Reservas y Abonos Adelantados · ${siteLabel}`, `
+      <div class="stack">
+        <div class="small muted">Pagos recibidos por adelantado (fuera de la caja de la barra) que se redimen en productos durante la noche.</div>
+        ${list.length ? list.map(item => `
+          <div class="detail-capsule">
+            <div class="between">
+              <strong>${esc(item.client || 'Reserva')}</strong>
+              <strong class="money info">${money(item.amount)}</strong>
+            </div>
+            ${item.note ? `<div class="small muted">${esc(item.note)}</div>` : ''}
+            <div class="small muted">Confirmó / recibió abono: <strong>${esc(item.authorizedBy || 'Administración')}</strong>${item.registeredBy ? ` · Registró: <strong>${esc(item.registeredBy)}</strong>` : ''}</div>
+            <div class="small muted">Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
+          </div>`).join('') : '<div class="empty">No hay reservas ni abonos registrados en esta jornada.</div>'}
+      </div>`)
   } else if (kind === 'receivables') {
     const list = c.receivables || []
     modal(`Cuentas por Cobrar y Consumo Interno · ${siteLabel}`, `
@@ -2938,8 +2954,13 @@ export function renderCashView(ctx) {
 
         <div class="grid2">
           <div class="panel stack">
-            <div class="between">
+            <div class="between" style="flex-wrap:wrap;gap:8px">
               <h2>Desglose de recaudos</h2>
+              ${canEditCash ? `
+                <div class="row" style="gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn sm" id="btn-add-payroll">${icon('plus', 14)} Pago nómina</button>
+                  <button type="button" class="btn sm" id="btn-add-reservation">${icon('plus', 14)} Reserva / Abono</button>
+                </div>` : ''}
             </div>
             <div class="table-wrap">
               <table>
@@ -2953,12 +2974,16 @@ export function renderCashView(ctx) {
                     <td class="right money"><strong>${money(s.transfersTotal)}</strong></td>
                   </tr>
                   <tr><td>Efectivo contado (sin base)</td><td class="right money"><strong>${money(s.cashCounted)}</strong></td></tr>
+                  <tr class="clickable-row" data-cash-detail="reservations">
+                    <td>Reservas / Abonos adelantados (${(shift.cash.reservations || []).length})<span class="capsule-pill">Ver detalle</span></td>
+                    <td class="right money info"><strong>${money(s.reservations || 0)}</strong></td>
+                  </tr>
                   <tr class="clickable-row" data-cash-detail="discounts">
                     <td>Descuentos autorizados<span class="capsule-pill">Ver detalle</span></td>
                     <td class="right money warn"><strong>${money(s.discounts)}</strong></td>
                   </tr>
                   <tr class="clickable-row" data-cash-detail="payroll">
-                    <td>Nómina pagada en turno<span class="capsule-pill">Ver detalle</span></td>
+                    <td>Nómina pagada en turno (${(shift.cash.payroll || []).length})<span class="capsule-pill">Ver detalle</span></td>
                     <td class="right money"><strong>${money(s.payroll)}</strong></td>
                   </tr>
                   <tr class="clickable-row" data-cash-detail="receivables">
@@ -3137,6 +3162,99 @@ export function bindCashEvents(ctx) {
       })
       toast('Efectivo y datáfono guardados · cuadre actualizado')
       rerender()
+    }
+  }
+
+  const addPayBtn = document.getElementById('btn-add-payroll')
+  if (addPayBtn) {
+    addPayBtn.onclick = () => {
+      formModal('Registrar pago de nómina en turno', `
+        <div class="notice info full small">Registra aquí pagos hechos al instante a meseros, DJ, seguridad o personal usando dinero de la barra. Si sale del efectivo de la barra, se suma automáticamente al soportado del cuadre.</div>
+        <label class="field">¿A quién se le pagó?
+          <input name="beneficiary" placeholder="Ej: María (Mesera) / Carlos (DJ)" required>
+        </label>
+        <label class="field">Cargo / función
+          <input name="role" placeholder="Ej: Mesera / Seguridad / DJ" required>
+        </label>
+        <label class="field">Monto pagado (COP)
+          <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 80000" required>
+        </label>
+        <label class="field">¿De dónde salió el dinero?
+          <select name="method" required>
+            <option value="Efectivo caja barra">Efectivo de la barra (caja)</option>
+            <option value="Transferencia cuenta barra">Transferencia desde cuenta barra</option>
+          </select>
+        </label>
+      `, data => {
+        const parsed = parseStrictQty(data.amount)
+        if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
+        const beneficiary = String(data.beneficiary || '').trim()
+        const role = String(data.role || '').trim()
+        if (!beneficiary) throw new Error('Indica el nombre de quien recibió el pago.')
+        mutate((raw, { uid, nowIso }) => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          if (!sh) return
+          sh.cash.payroll ??= []
+          sh.cash.payroll.unshift({
+            id: uid('pay'),
+            beneficiary,
+            role: role || 'Personal turno',
+            amount: parsed.value,
+            method: data.method || 'Efectivo caja barra',
+            paidBy: view.me.name,
+            date: sh.date,
+            time: timeShort(nowIso()),
+            at: nowIso()
+          })
+        })
+        toast(`Nómina registrada (${money(parsed.value)} a ${beneficiary}) · cuadre actualizado`)
+        rerender()
+      }, 'Guardar pago de nómina')
+    }
+  }
+
+  const addResBtn = document.getElementById('btn-add-reservation')
+  if (addResBtn) {
+    addResBtn.onclick = () => {
+      formModal('Registrar Reserva / Abono adelantado', `
+        <div class="notice info full small">Usa esto cuando el cliente <strong>ya pagó un abono por adelantado</strong> (ese dinero no está en la barra), pero la barra le entrega productos por ese valor. Se descuenta automáticamente del recaudo esperado para que la barra cuadre exacta.</div>
+        <label class="field">Cliente o mesa de la reserva
+          <input name="client" placeholder="Ej: Mesa 4 · Juan Pérez" required>
+        </label>
+        <label class="field">Valor del abono (COP)
+          <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 200000" required>
+        </label>
+        <label class="field">¿Quién confirmó / recibió el abono?
+          <input name="authorizedBy" placeholder="Ej: Dayana Torres / Administración" required>
+        </label>
+        <label class="field">Detalle / productos (opcional)
+          <input name="note" placeholder="Ej: Abono botella Old Parr + cervezas">
+        </label>
+      `, data => {
+        const parsed = parseStrictQty(data.amount)
+        if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
+        const client = String(data.client || '').trim()
+        const authorizedBy = String(data.authorizedBy || '').trim()
+        if (!client || !authorizedBy) throw new Error('Indica el cliente/mesa y quién confirmó el abono.')
+        mutate((raw, { uid, nowIso }) => {
+          const sh = raw.shifts.find(x => x.id === shift.id)
+          if (!sh) return
+          sh.cash.reservations ??= []
+          sh.cash.reservations.unshift({
+            id: uid('res'),
+            client,
+            amount: parsed.value,
+            authorizedBy,
+            note: String(data.note || '').trim(),
+            registeredBy: view.me.name,
+            date: sh.date,
+            time: timeShort(nowIso()),
+            at: nowIso()
+          })
+        })
+        toast(`Reserva registrada (${money(parsed.value)} · ${client}) · cuadre actualizado`)
+        rerender()
+      }, 'Guardar reserva / abono')
     }
   }
 
@@ -3378,6 +3496,10 @@ export function renderAccountingView(ctx) {
           </button>
           <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|payroll">
             <div><small>Nómina en turno</small><strong class="money warn">${money(sm?.payroll)}</strong></div>
+            <span class="small muted">→</span>
+          </button>
+          <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|reservations">
+            <div><small>Reservas / Abonos</small><strong class="money info">${money(sm?.reservations || 0)}</strong></div>
             <span class="small muted">→</span>
           </button>
           <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|discounts">

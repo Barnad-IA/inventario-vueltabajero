@@ -228,6 +228,7 @@ function createSeedState() {
         discounts: [],
         payroll: [],
         receivables: [],
+        reservations: [],
         recompras: [],
         remittance: { declared: false, amount: 0, declaredAt: null, declaredBy: null, reference: '', proofImage: null, confirmed: false, confirmedAt: null, confirmedBy: null },
         note: ''
@@ -474,6 +475,7 @@ export function closeShiftAndCarryOver(raw, shiftId) {
         discounts: [],
         payroll: [],
         receivables: [],
+        reservations: [],
         recompras: [],
         remittance: { declared: false, amount: 0, declaredAt: null, declaredBy: null, reference: '', proofImage: null, confirmed: false, confirmedAt: null, confirmedBy: null },
         note: ''
@@ -552,6 +554,7 @@ export function computeSummary(state, shift, includeCost = true) {
   const payrollAcc = payrollItems.filter(isAccPay).reduce((a, x) => a + Number(x.amount || 0), 0)
   const payrollCash = payroll - payrollAcc
   const receivables = (c.receivables || []).reduce((a, x) => a + Number(x.amount || 0), 0)
+  const reservations = (c.reservations || []).reduce((a, x) => a + Number(x.amount || 0), 0)
   const recomprasCash = (c.recompras || []).filter(x => x.source === 'cash').reduce((a, x) => a + Number(x.amount || 0), 0)
   const recomprasAcc = (c.recompras || []).filter(x => x.source === 'account').reduce((a, x) => a + Number(x.amount || 0), 0)
   const transfersTotal = (c.transfers || []).reduce((a, x) => a + Number(x.amount || 0), 0)
@@ -559,7 +562,8 @@ export function computeSummary(state, shift, includeCost = true) {
   const cashCounted = Number(c.cashCounted || 0)
 
   const netSales = gross - discounts
-  const expectedCollection = netSales - receivables
+  // Reservas/abonos adelantados ya fueron pagados antes del turno (no entran en efectivo/datáfono de la barra)
+  const expectedCollection = netSales - receivables - reservations
   // F01: los gastos desde cuenta de barra ya salen del total bruto de transferencias recibidas (no se suman doble);
   // los gastos en efectivo SÍ se suman al efectivo remanente contado en caja.
   const collected = cashCounted + voucher + transfersTotal + payrollCash + recomprasCash
@@ -577,6 +581,7 @@ export function computeSummary(state, shift, includeCost = true) {
     payrollCash,
     payrollAcc,
     receivables,
+    reservations,
     recomprasCash,
     recomprasAcc,
     transfersTotal,
