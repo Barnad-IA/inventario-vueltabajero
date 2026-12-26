@@ -3069,7 +3069,8 @@ export function renderCashView(ctx) {
   const shift = locShifts.find(sh => sh.id === uiState.shiftId)
   const s = shift?.summary
   // Solo el jefe de barra registra arqueo, transferencias y declara remesa; Admin solo consulta
-  const canEditCash = view.role === 'bar' && shift?.status === 'open'
+  const isBarView = view.role === 'bar'
+  const canEditCash = isBarView && shift?.status === 'open'
   const canConfirmBank = view.role === 'owner'
   const rem = REMIT_LABEL(s?.remittance)
 
@@ -3092,14 +3093,15 @@ export function renderCashView(ctx) {
       </div>
 
       ${shift ? `
-        <div class="cuadre-verdict ${Math.abs(s.diff) < 1000 ? 'ok' : s.diff < 0 ? 'bad' : 'warn'}" id="cuadre-verdict-box">
-          <div>
-            <div class="eyebrow">${Math.abs(s.diff) < 1000 ? 'Veredicto de cuadre' : s.diff < 0 ? 'Descuadre detectado' : 'Sobrante en caja'}</div>
-            <strong style="font-size:1.15rem">${Math.abs(s.diff) < 1000 ? '✓ BARRA CUADRADA' : s.diff < 0 ? `⚠ FALTAN ${money(Math.abs(s.diff))} POR SOPORTAR` : `ℹ SOBRANTE DE ${money(s.diff)}`}</strong>
-            <div class="small muted">Venta esperada: ${money(s.expectedCollection)} · Total soportado (Efectivo + Datáfono + Transf. + Nómina): ${money(s.collected)}</div>
-          </div>
-          <span class="tag ${Math.abs(s.diff) < 1000 ? 'ok' : s.diff < 0 ? 'bad' : 'warn'}">${s.diff >= 0 ? '+' : ''}${money(s.diff)}</span>
-        </div>
+        ${!isBarView ? `
+          <div class="cuadre-verdict ${Math.abs(s.diff) < 1000 ? 'ok' : s.diff < 0 ? 'bad' : 'warn'}" id="cuadre-verdict-box">
+            <div>
+              <div class="eyebrow">${Math.abs(s.diff) < 1000 ? 'Veredicto de cuadre' : s.diff < 0 ? 'Descuadre detectado' : 'Sobrante en caja'}</div>
+              <strong style="font-size:1.15rem">${Math.abs(s.diff) < 1000 ? '✓ BARRA CUADRADA' : s.diff < 0 ? `⚠ FALTAN ${money(Math.abs(s.diff))} POR SOPORTAR` : `ℹ SOBRANTE DE ${money(s.diff)}`}</strong>
+              <div class="small muted">Venta esperada: ${money(s.expectedCollection)} · Total soportado (Efectivo + Datáfono + Transf. + Nómina): ${money(s.collected)}</div>
+            </div>
+            <span class="tag ${Math.abs(s.diff) < 1000 ? 'ok' : s.diff < 0 ? 'bad' : 'warn'}">${s.diff >= 0 ? '+' : ''}${money(s.diff)}</span>
+          </div>` : ''}
 
         <div class="grid4">
           <div class="metric"><span>Venta neta</span><strong class="money">${money(s.netSales)}</strong><small>Bruta ${money(s.gross)} − Desc. ${money(s.discounts)}</small></div>
@@ -3108,58 +3110,7 @@ export function renderCashView(ctx) {
           <div class="metric highlight"><span>Remesa a Dayana</span><strong class="money warn">${money(s.transferBalanceDue)}</strong><small><span class="tag ${rem.cls}">${rem.txt}</span></small></div>
         </div>
 
-        ${canEditCash ? (shift.cash.closureRegistered ? `
-          <div class="panel stack">
-            <div class="between">
-              <div>
-                <span class="tag ok" style="margin-bottom:6px">✓ Registrado en Cierre Guiado</span>
-                <h2>Valores de caja bloqueados</h2>
-                <p class="small muted">Para modificar Efectivo o Datáfono ya declarados debes indicar el motivo exacto del cambio (quedará en auditoría).</p>
-              </div>
-              <button type="button" class="btn sm" id="btn-correct-cash">✎ Corregir valor (con motivo)</button>
-            </div>
-            <div class="cash-direct-grid">
-              <div class="metric"><span>💵 Efectivo contado</span><strong class="money">${money(s.cashCounted)}</strong><small>Bloqueado</small></div>
-              <div class="metric"><span>💳 Datáfono</span><strong class="money">${money(s.voucher)}</strong><small>${shift.cash.voucherProofImage ? 'Con foto ✓' : 'Sin foto'}</small></div>
-              <div class="metric"><span>📲 Transferencias</span><strong class="money">${money(s.transfersTotal)}</strong><small>${shift.cash.remittance?.proofImage ? 'Con foto ✓' : 'Sin foto'}</small></div>
-            </div>
-          </div>` : `
-          <form class="panel stack" id="direct-cash-form">
-            <div class="between">
-              <div>
-                <h2>Registrar dinero de la jornada (Efectivo · Datáfono · Transferencias)</h2>
-                <p class="small muted">Digita lo que contaste en efectivo y el cierre de datáfono para verificar al instante si la barra cuadró.</p>
-              </div>
-              <button type="button" class="btn sm" id="btn-add-transfer">${icon('plus', 14)} Agregar transferencia</button>
-            </div>
-            <div class="cash-direct-grid">
-              <label class="field">
-                <span>💵 Efectivo contado (sin base, COP)</span>
-                <input name="cashCounted" type="text" inputmode="numeric" value="${shift.cash.cashCounted ? shift.cash.cashCounted : ''}" placeholder="0">
-              </label>
-              <label class="field">
-                <span>💳 Datáfono (equipo empresarial, COP)</span>
-                <input name="voucher" type="text" inputmode="numeric" value="${shift.cash.voucher ? shift.cash.voucher : ''}" placeholder="0">
-              </label>
-              <label class="field">
-                <span>📲 Transferencias registradas (suma automática)</span>
-                <input type="text" value="${money(s.transfersTotal)}" disabled>
-              </label>
-            </div>
-            <div class="between" style="gap:12px;flex-wrap:wrap">
-              <label class="field" style="flex:1;min-width:220px">
-                <span>📸 Foto obligatoria tirilla Datáfono (si Datáfono > \$0 · cámara o galería)${shift.cash.voucherProofImage ? ' · ya cargada ✓' : ''}</span>
-                <input name="voucherProof" type="file" accept="image/*">
-              </label>
-              <label class="field" style="flex:1;min-width:220px">
-                <span>Observación de cuadre (opcional)</span>
-                <input name="note" value="${esc(shift.cash.note || '')}" placeholder="Ej: Efectivo entregado a José / diferencia por revisar">
-              </label>
-              <button type="submit" class="btn primary" style="align-self:flex-end;min-height:42px">${icon('check', 16)} Guardar efectivo y datáfono</button>
-            </div>
-          </form>`) : ''}
-
-        <div class="grid2">
+        <div class="${isBarView ? 'stack' : 'grid2'}">
           <div class="panel stack">
             <div class="between" style="flex-wrap:wrap;gap:8px">
               <h2>Desglose de recaudos</h2>
@@ -3167,6 +3118,7 @@ export function renderCashView(ctx) {
                 <div class="row" style="gap:6px;flex-wrap:wrap">
                   <button type="button" class="btn sm" id="btn-add-payroll">${icon('plus', 14)} Pago nómina</button>
                   <button type="button" class="btn sm" id="btn-add-reservation">${icon('plus', 14)} Reserva / Abono</button>
+                  ${shift.cash.closureRegistered ? `<button type="button" class="btn sm ghost" id="btn-correct-cash">✎ Corregir valor</button>` : ''}
                 </div>` : ''}
             </div>
             <div class="table-wrap">
@@ -3203,6 +3155,7 @@ export function renderCashView(ctx) {
             ${shift.cash.note ? `<div class="notice warn"><strong>Observación:</strong> ${esc(shift.cash.note)}</div>` : ''}
           </div>
 
+          ${!isBarView ? `
           <div class="panel stack">
             <h2>Remesa a cuenta de Dayana</h2>
             ${s.remittance.confirmed
@@ -3213,12 +3166,8 @@ export function renderCashView(ctx) {
 
             <div class="row">
               ${s.remittance.proofImage ? `<button type="button" class="btn sm" id="btn-view-proof">Ver comprobante</button>` : ''}
-              ${view.role === 'bar' && !s.remittance.declared
-                ? `<button type="button" class="btn primary" id="btn-declare-remit">${icon('send', 16)} Enviar transferencia a Dayana (con foto)</button>` : ''}
               ${canConfirmBank && s.remittance.declared && !s.remittance.confirmed
                 ? `<button type="button" class="btn ok-btn" id="btn-confirm-bank">${icon('check', 16)} Confirmar recepción en banco</button>` : ''}
-              ${canEditCash
-                ? `<button type="button" class="btn danger" id="btn-close-shift">Cerrar barra</button>` : ''}
             </div>
 
             <div class="stack" style="gap:8px">
@@ -3229,7 +3178,7 @@ export function renderCashView(ctx) {
                   <strong class="money">${money(t.amount)}</strong>
                 </div>`).join('') : '<div class="small muted">Sin transferencias registradas aún.</div>'}
             </div>
-          </div>
+          </div>` : ''}
         </div>
 
         <div class="panel stack">
