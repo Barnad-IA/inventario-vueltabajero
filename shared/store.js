@@ -34,9 +34,9 @@ export const ROLES = {
 export const SITES = [
   {
     id: 'las-delicias',
-    name: 'Las Delicias 1',
-    concept: 'Vueltabajero · Barra 1',
-    address: 'Transversal 54 #30-266 · Barra 1',
+    name: 'Las Delicias',
+    concept: 'Vueltabajero',
+    address: 'Transversal 54 #30-266 · 2.º piso',
     color: '#22C55E',
     gradient: 'linear-gradient(180deg, #0D2F1C 0%, #071910 100%)',
     logo: '01_las_delicias_vueltabajero.webp',
@@ -44,9 +44,9 @@ export const SITES = [
   },
   {
     id: 'las-delicias-2',
-    name: 'Las Delicias 2',
-    concept: 'Vueltabajero · Barra 2',
-    address: 'Transversal 54 #30-266 · Barra 2',
+    name: 'Las Delicias Auxiliar',
+    concept: 'Vueltabajero · Barra Auxiliar',
+    address: 'Transversal 54 #30-266 · Barra Auxiliar',
     color: '#10B981',
     gradient: 'linear-gradient(180deg, #0B3328 0%, #061A14 100%)',
     logo: '01_las_delicias_vueltabajero.webp',
@@ -178,8 +178,8 @@ function createSeedState() {
     { id: 'u-jose', name: 'José', login: 'jose', role: 'admin', active: true, locations: [] },
     { id: 'u-dayana', name: 'Dayana Torres', login: 'dayana', role: 'owner', active: true, locations: [] },
     { id: 'u-david', name: 'David', login: 'david', role: 'accountant', active: true, locations: [] },
-    { id: 'u-maria', name: 'María (Delicias 1)', login: 'maria', role: 'bar', active: true, locations: ['las-delicias'] },
-    { id: 'u-delicias2', name: 'Barra Delicias 2', login: 'delicias2', role: 'bar', active: true, locations: ['las-delicias-2'] },
+    { id: 'u-maria', name: 'María', login: 'maria', role: 'bar', active: true, locations: ['las-delicias'] },
+    { id: 'u-delicias2', name: 'Barra Delicias Auxiliar', login: 'delicias2', role: 'bar', active: true, locations: ['las-delicias-2'] },
     { id: 'u-carlos', name: 'Carlos', login: 'carlos', role: 'bar', active: true, locations: ['el-centro'] },
     { id: 'u-andrea', name: 'Andrea', login: 'andrea', role: 'bar', active: true, locations: ['mi-hermano-y-yo'] },
     { id: 'u-luis', name: 'Hamilton Tardecilla', login: 'hamilton', role: 'bar', active: true, locations: ['el-patiecito'] }
