@@ -205,15 +205,26 @@ export function bindTopbarTools(rerender) {
     menuBtn.onclick = e => {
       e.stopPropagation()
       const open = menuPanel.hidden
+      if (open && window.innerWidth <= 780) {
+        const rect = menuBtn.getBoundingClientRect()
+        menuPanel.style.top = `${Math.round(rect.bottom + 8)}px`
+      } else {
+        menuPanel.style.top = ''
+      }
       menuPanel.hidden = !open
       menuBtn.setAttribute('aria-expanded', String(open))
     }
-    document.addEventListener('click', () => {
-      if (!menuPanel.hidden) {
-        menuPanel.hidden = true
-        menuBtn.setAttribute('aria-expanded', 'false')
-      }
-    }, { once: true })
+    if (!window.__vbMenuOutsideBound) {
+      window.__vbMenuOutsideBound = true
+      document.addEventListener('click', e => {
+        const p = document.getElementById('nav-menu-panel')
+        const b = document.getElementById('btn-nav-menu')
+        if (p && !p.hidden && !p.contains(e.target) && (!b || !b.contains(e.target))) {
+          p.hidden = true
+          if (b) b.setAttribute('aria-expanded', 'false')
+        }
+      })
+    }
   }
   const instBtn = document.querySelector('[data-install-pwa]')
   if (instBtn) instBtn.onclick = () => triggerInstallPWA()
