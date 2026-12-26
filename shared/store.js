@@ -105,6 +105,8 @@ const SEED_PRODUCTS = [
   ['vb-3',  'Club Colombia',            'Cervezas',    'Cervezas',    10000,  3200,  10, 24, 30, '04_club_colombia.png'],
   ['vb-4',  'Corona 355 ml',            'Cervezas',    'Cervezas',    12000,  4500,  10, 24, 24, '01_corona.png'],
   ['vb-5',  'Stella Artois',            'Cervezas',    'Cervezas',    15000,  5000,   6, 16, 24, '05_stella_artois.png'],
+  ['vb-44', 'Águila Light lata',        'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 24, '02_aguila_light.png'],
+  ['vb-45', 'Águila Original lata',     'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 24, '03_aguila_original.png'],
   ['vb-6',  'Michelada',                'Cervezas',    'Cervezas',     5000,  2000,   6, 14, 12, '06_michelada.png'],
 
   // LICORES - RON (8)
@@ -147,6 +149,7 @@ const SEED_PRODUCTS = [
 
   // HIDRATACIÓN (9 — incluye Soda, Tónica, Ginger, Gatorade, Electrolit, Redbull, Crispeta)
   ['vb-34', 'Agua',                     'Hidratación', 'Hidratación',  7000,  1500,  10, 24, 24, '34_agua.png'],
+  ['vb-46', 'Agua pequeña',             'Hidratación', 'Hidratación',  5000,  1200,  10, 24, 24, '34_agua.png'],
   ['vb-35', 'Agua Tónica',              'Hidratación', 'Hidratación',  7000,  2500,   6, 14, 24, '35_agua_tonica.png'],
   ['vb-36', 'Gaseosa',                  'Hidratación', 'Hidratación',  7000,  2500,   6, 14, 24, '42_gaseosa.webp'],
   ['vb-37', 'Soda',                     'Hidratación', 'Hidratación',  7000,  2000,   8, 18, 24, '36_soda.png'],
