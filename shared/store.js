@@ -505,6 +505,7 @@ export function openNewShiftForSite(raw, siteId, userId) {
       transfers: [],
       discounts: [],
       payroll: [],
+      expenses: [],
       receivables: [],
       reservations: [],
       recompras: [],
@@ -582,6 +583,10 @@ export function computeSummary(state, shift, includeCost = true) {
   const isAccPay = x => /transfer|cuenta|nequi|banco/i.test(String(x.method || ''))
   const payrollAcc = payrollItems.filter(isAccPay).reduce((a, x) => a + Number(x.amount || 0), 0)
   const payrollCash = payroll - payrollAcc
+  const expenseItems = c.expenses || []
+  const expenses = expenseItems.reduce((a, x) => a + Number(x.amount || 0), 0)
+  const expensesAcc = expenseItems.filter(isAccPay).reduce((a, x) => a + Number(x.amount || 0), 0)
+  const expensesCash = expenses - expensesAcc
   const receivables = (c.receivables || []).reduce((a, x) => a + Number(x.amount || 0), 0)
   const reservations = (c.reservations || []).reduce((a, x) => a + Number(x.amount || 0), 0)
   const recomprasCash = (c.recompras || []).filter(x => x.source === 'cash').reduce((a, x) => a + Number(x.amount || 0), 0)
@@ -595,9 +600,9 @@ export function computeSummary(state, shift, includeCost = true) {
   const expectedCollection = netSales - receivables - reservations
   // F01: los gastos desde cuenta de barra ya salen del total bruto de transferencias recibidas (no se suman doble);
   // los gastos en efectivo SÍ se suman al efectivo remanente contado en caja.
-  const collected = cashCounted + voucher + transfersTotal + payrollCash + recomprasCash
+  const collected = cashCounted + voucher + transfersTotal + payrollCash + recomprasCash + expensesCash
   const diff = collected - expectedCollection
-  const transferBalanceDue = Math.max(0, transfersTotal - payrollAcc - recomprasAcc)
+  const transferBalanceDue = Math.max(0, transfersTotal - payrollAcc - recomprasAcc - expensesAcc)
   const grossProfit = includeCost ? netSales - costSold : null
   const marginPct = includeCost && netSales > 0 ? Math.round((grossProfit / netSales) * 100) : null
 
@@ -609,6 +614,9 @@ export function computeSummary(state, shift, includeCost = true) {
     payroll,
     payrollCash,
     payrollAcc,
+    expenses,
+    expensesCash,
+    expensesAcc,
     receivables,
     reservations,
     recomprasCash,

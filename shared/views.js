@@ -1981,6 +1981,76 @@ function openAddReservationModal(view, shift, rerender) {
   }, 'Guardar reserva / abono')
 }
 
+function openAddExpenseModal(view, shift, rerender) {
+  const dlg = modal('Registrar Gasto interno de barra', `
+    <form id="expense-form" class="stack">
+      <div class="notice info small">Usa esto cuando saques dinero de la barra para gastos operativos (ej. papel higiénico, hielo, limones, jabón, domicilio). No altera el inventario y se soporta automáticamente en el cuadre.</div>
+      <div class="grid2">
+        <label class="field">¿Qué se compró / pagó?
+          <input name="concept" placeholder="Ej: Papel higiénico / Hielo / Limones" required>
+        </label>
+        <label class="field">Valor pagado (COP)
+          <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 25000" required>
+        </label>
+        <label class="field">¿De dónde salió el dinero?
+          <select name="method" required>
+            <option value="Efectivo caja barra">Efectivo de la barra (caja)</option>
+            <option value="Transferencia cuenta barra">Transferencia desde cuenta barra</option>
+          </select>
+        </label>
+        <label class="field">¿Quién autorizó?
+          <input name="authorizedBy" placeholder="Ej: Dayana Torres / José / Jefe barra" required>
+        </label>
+        <label class="field full">📸 Foto de recibo / factura (opcional · cámara o galería)
+          <input name="proof" type="file" accept="image/*">
+        </label>
+      </div>
+      <div class="form-actions row">
+        <button type="button" class="btn ghost" data-cancel-exp>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar gasto</button>
+      </div>
+    </form>`)
+  dlg.querySelector('[data-cancel-exp]').onclick = () => dlg.close()
+  dlg.querySelector('#expense-form').onsubmit = async e => {
+    e.preventDefault()
+    const form = e.currentTarget
+    const fd = new FormData(form)
+    const parsed = parseStrictQty(fd.get('amount'))
+    if (!parsed.ok || parsed.value < 500) return toast('Ingresa un valor válido (entero positivo, mínimo $500).', true)
+    const concept = String(fd.get('concept') || '').trim()
+    const authorizedBy = String(fd.get('authorizedBy') || '').trim()
+    if (!concept || !authorizedBy) return toast('Indica qué se compró y quién autorizó.', true)
+    const file = form.proof?.files?.[0]
+    let proofUrl = null
+    if (file) {
+      const btn = form.querySelector('[type=submit]')
+      if (btn) { btn.disabled = true; btn.textContent = 'Subiendo foto…' }
+      const remoteUrl = await uploadProofToStorage(file, shift.location).catch(() => null)
+      proofUrl = remoteUrl || await readFileAsDataURL(file).catch(() => null)
+    }
+    mutate((raw, { uid, nowIso }) => {
+      const sh = raw.shifts.find(x => x.id === shift.id)
+      if (!sh) return
+      sh.cash.expenses ??= []
+      sh.cash.expenses.unshift({
+        id: uid('exp'),
+        concept,
+        amount: parsed.value,
+        method: String(fd.get('method') || 'Efectivo caja barra'),
+        authorizedBy,
+        registeredBy: view.me.name,
+        proofImage: proofUrl,
+        date: sh.date,
+        time: timeShort(nowIso()),
+        at: nowIso()
+      })
+    })
+    dlg.close()
+    toast(`Gasto registrado (${money(parsed.value)} · ${concept}) · cuadre actualizado`)
+    rerender()
+  }
+}
+
 export function renderBoardView(ctx) {
   const { view, uiState } = ctx
   const period = uiState.period || 'open'
@@ -2050,12 +2120,8 @@ export function renderBoardView(ctx) {
     const site = view.sites[0]
     const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
     const lastClosed = getLatestShift(view.shifts, site.id, 'closed')
-    const shift = period === 'open' ? (openShift || lastClosed) : (lastClosed || openShift)
-    const keys = filterCat === 'all-cat'
-      ? view.categories
-      : filterCat === 'critical'
-        ? sortProdsByActivity(view.products.filter(p => p.active && (shift?.summary.sheet.find(x => x.product === p.id)?.final ?? 0) <= p.min), shift, site.id).map(p => p.id)
-        : sortProdsByActivity(view.products.filter(p => p.active && p.category === filterCat), shift, site.id).map(p => p.id)
+    const shift = openShift || lastClosed
+    const keys = view.categories
     const tiles = keys.map(k => renderTile(site, shift, k)).join('')
     const todayBiz = businessDateBogota()
     const todayDayName = weekdayNameEs(todayBiz)
@@ -2129,17 +2195,6 @@ export function renderBoardView(ctx) {
                 </div>
               </div>
             </div>
-            <div class="row">
-              <select id="board-filter" aria-label="Filtrar categoría">
-                <option value="all-cat" ${filterCat === 'all-cat' ? 'selected' : ''}>Todas las categorías (3)</option>
-                <option value="critical" ${filterCat === 'critical' ? 'selected' : ''}>Solo stock crítico</option>
-                ${view.categories.map(c => `<option value="${esc(c)}" ${filterCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-              </select>
-              <select id="board-period" aria-label="Período">
-                <option value="open" ${period === 'open' ? 'selected' : ''}>En vivo (Jornada actual)</option>
-                <option value="closed" ${period === 'closed' ? 'selected' : ''}>Último cierre</option>
-              </select>
-            </div>
           </div>
 
           ${openShift ? `
@@ -2154,6 +2209,7 @@ export function renderBoardView(ctx) {
                 <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span></button>
                 <button type="button" class="novelty-btn" id="btn-quick-payroll"><span>Pago de nómina</span></button>
                 <button type="button" class="novelty-btn" id="btn-quick-reservation"><span>Reserva / Abono</span></button>
+                <button type="button" class="novelty-btn" id="btn-quick-expense"><span>Gastos</span></button>
               </div>
             </div>` : ''}
 
@@ -2344,6 +2400,9 @@ export function bindBoardEvents(ctx) {
 
     const qRes = document.getElementById('btn-quick-reservation')
     if (qRes && openShift) qRes.onclick = () => openAddReservationModal(view, openShift, rerender)
+
+    const qExp = document.getElementById('btn-quick-expense')
+    if (qExp && openShift) qExp.onclick = () => openAddExpenseModal(view, openShift, rerender)
 
     document.querySelectorAll('[data-fulfill-req]').forEach(btn => {
       btn.onclick = () => fulfillTransferRequest(view, btn.dataset.fulfillReq, rerender)
@@ -2997,6 +3056,22 @@ function openCashDetailCapsule(view, shift, kind) {
             <div class="small muted">Sede: <strong>${esc(siteLabel)}</strong> · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
           </div>`).join('') : '<div class="empty">No hubo descuentos registrados en esta jornada.</div>'}
       </div>`)
+  } else if (kind === 'expenses') {
+    const list = c.expenses || []
+    modal(`Gastos internos de barra · ${siteLabel}`, `
+      <div class="stack">
+        <div class="small muted">Compras y gastos operativos pagados desde la barra (papel higiénico, hielo, limones, insumos, etc.).</div>
+        ${list.length ? list.map(item => `
+          <div class="detail-capsule">
+            <div class="between">
+              <strong>${esc(item.concept || 'Gasto operativo')}</strong>
+              <strong class="money warn">${money(item.amount)}</strong>
+            </div>
+            <div class="small muted">Pagado desde: <strong>${esc(item.method || 'Efectivo caja barra')}</strong> · Autorizó: <strong>${esc(item.authorizedBy || '—')}</strong></div>
+            <div class="small muted">Registró: <strong>${esc(item.registeredBy || 'Jefe de barra')}</strong> · Cuándo: <strong>${dateShort(item.date || shift.date)} · ${esc(item.time || 'En turno')}</strong></div>
+            ${item.proofImage ? `<img class="proof-img" style="margin-top:6px;max-height:220px" src="${esc(item.proofImage)}" alt="Recibo de gasto">` : ''}
+          </div>`).join('') : '<div class="empty">No hubo gastos internos registrados en esta jornada.</div>'}
+      </div>`)
   } else if (kind === 'reservations') {
     const list = c.reservations || []
     modal(`Reservas y Abonos Adelantados · ${siteLabel}`, `
@@ -3118,6 +3193,7 @@ export function renderCashView(ctx) {
                 <div class="row" style="gap:6px;flex-wrap:wrap">
                   <button type="button" class="btn sm" id="btn-add-payroll">${icon('plus', 14)} Pago nómina</button>
                   <button type="button" class="btn sm" id="btn-add-reservation">${icon('plus', 14)} Reserva / Abono</button>
+                  <button type="button" class="btn sm" id="btn-add-expense">${icon('plus', 14)} Gasto</button>
                   ${shift.cash.closureRegistered ? `<button type="button" class="btn sm ghost" id="btn-correct-cash">✎ Corregir valor</button>` : ''}
                 </div>` : ''}
             </div>
@@ -3144,6 +3220,10 @@ export function renderCashView(ctx) {
                   <tr class="clickable-row" data-cash-detail="payroll">
                     <td>Nómina pagada en turno (${(shift.cash.payroll || []).length})<span class="capsule-pill">Ver detalle</span></td>
                     <td class="right money"><strong>${money(s.payroll)}</strong></td>
+                  </tr>
+                  <tr class="clickable-row" data-cash-detail="expenses">
+                    <td>Gastos internos de barra (${(shift.cash.expenses || []).length})<span class="capsule-pill">Ver detalle</span></td>
+                    <td class="right money warn"><strong>${money(s.expenses || 0)}</strong></td>
                   </tr>
                   <tr class="clickable-row" data-cash-detail="receivables">
                     <td>Cuentas por cobrar (cartera)<span class="capsule-pill">Ver detalle</span></td>
@@ -3338,6 +3418,9 @@ export function bindCashEvents(ctx) {
 
   const addResBtn = document.getElementById('btn-add-reservation')
   if (addResBtn) addResBtn.onclick = () => openAddReservationModal(view, shift, rerender)
+
+  const addExpBtn = document.getElementById('btn-add-expense')
+  if (addExpBtn) addExpBtn.onclick = () => openAddExpenseModal(view, shift, rerender)
 
   const addTrBtn = document.getElementById('btn-add-transfer')
   if (addTrBtn) {
@@ -3577,6 +3660,10 @@ export function renderAccountingView(ctx) {
           </button>
           <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|payroll">
             <div><small>Nómina en turno</small><strong class="money warn">${money(sm?.payroll)}</strong></div>
+            <span class="small muted">→</span>
+          </button>
+          <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|expenses">
+            <div><small>Gastos internos</small><strong class="money warn">${money(sm?.expenses || 0)}</strong></div>
             <span class="small muted">→</span>
           </button>
           <button type="button" class="fin-tile" data-acc-capsule="${esc(sh?.id || '')}|reservations">
