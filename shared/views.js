@@ -27,6 +27,27 @@ function parseStrictQty(rawVal) {
   return { ok: true, value: parseInt(s, 10), empty: false }
 }
 
+// UX sin fricción: al tocar cualquier campo numérico que esté en "0", se limpia automáticamente
+if (typeof document !== 'undefined' && !window.__vbAutoZeroBound) {
+  window.__vbAutoZeroBound = true
+  document.addEventListener('focusin', e => {
+    const el = e.target
+    if (el && el.tagName === 'INPUT' && el.getAttribute('inputmode') === 'numeric' && el.value.trim() === '0') {
+      el.dataset.wasZero = '1'
+      el.value = ''
+    }
+  })
+  document.addEventListener('focusout', e => {
+    const el = e.target
+    if (el && el.dataset?.wasZero === '1') {
+      delete el.dataset.wasZero
+      if (el.value.trim() === '' && el.hasAttribute('data-final-prod')) {
+        el.value = '0'
+      }
+    }
+  })
+}
+
 function readFileAsDataURL(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -463,8 +484,8 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
             <input name="debtor" placeholder="Ej: Nombre del mesero o cliente responsable" required>
           </label>` : `
           <div class="notice full small">El daño de cerveza/hidratación se descuenta del inventario sin cobrarse como venta.</div>`}
-        <label class="field full">📸 Foto del daño (opcional)
-          <input name="proof" type="file" accept="image/*" capture="environment">
+        <label class="field full">📸 Foto del daño (opcional · cámara o galería)
+          <input name="proof" type="file" accept="image/*">
         </label>`
     }
     if (k === 'buy') {
@@ -1526,11 +1547,14 @@ function renderIncomingTransfersBanner(view) {
 function openStartClosingModal(site, shift, onProceed) {
   let step = 1
   const draft = {
-    cashCounted: String(shift.cash?.cashCounted || 0),
-    voucher: String(shift.cash?.voucher || 0),
-    transfersReceived: String(shift.summary?.transfersTotal ?? 0),
+    cashCounted: shift.cash?.cashCounted ? String(shift.cash.cashCounted) : '',
+    voucher: shift.cash?.voucher ? String(shift.cash.voucher) : '',
+    transfersReceived: shift.summary?.transfersTotal ? String(shift.summary.transfersTotal) : '',
     // N04: usar ?? para aceptar 0 como giro válido cuando lo recibido en cuenta ya se gastó
-    remitAmount: String(shift.cash?.remittance?.declared ? shift.cash.remittance.amount : (shift.summary?.transferBalanceDue ?? 0)),
+    remitAmount: (() => {
+      const v = shift.cash?.remittance?.declared ? shift.cash.remittance.amount : (shift.summary?.transferBalanceDue ?? 0)
+      return v ? String(v) : ''
+    })(),
     remitRef: shift.cash?.remittance?.reference || ''
   }
 
@@ -1549,10 +1573,10 @@ function openStartClosingModal(site, shift, onProceed) {
         ${renderStepsBar(1)}
         <div class="notice ok">
           <strong>¿Listo para hacer el cierre de ${esc(site.name)} (${dateShort(bDate)})?</strong><br>
-          <strong>Paso 1 · Efectivo:</strong> cuenta el efectivo físico de la caja (sin incluir la base) y digita el total aquí.
+          <strong>Paso 1 · Efectivo:</strong> cuenta el efectivo físico de la caja (sin incluir la base) y digita el total aquí. Si fue \$0, puedes dejarlo vacío.
         </div>
         <label class="field">💵 Total Efectivo contado (sin base, COP)
-          <input name="cashCounted" type="text" inputmode="numeric" value="${esc(draft.cashCounted)}" required style="font-size:1.15rem;font-weight:800">
+          <input name="cashCounted" type="text" inputmode="numeric" value="${esc(draft.cashCounted)}" placeholder="0" style="font-size:1.15rem;font-weight:800">
         </label>
         <div class="form-actions row">
           <button type="button" class="btn ghost" data-wiz-cancel>Cancelar</button>
@@ -1562,20 +1586,20 @@ function openStartClosingModal(site, shift, onProceed) {
       <form id="wiz-form" class="stack">
         ${renderStepsBar(2)}
         <div class="notice info">
-          <strong>Paso 2 · Transferencias recibidas vs. Giro a Dayana:</strong> separa lo que pagaron los clientes a tu cuenta de lo que giraste a Dayana (si pagaste algún gasto desde la cuenta, el giro será menor).
+          <strong>Paso 2 · Transferencias recibidas vs. Giro a Dayana:</strong> separa lo que pagaron los clientes a tu cuenta de lo que giraste a Dayana (si no hubo, puedes dejarlo vacío = \$0).
         </div>
         <div class="grid2">
           <label class="field">📲 Total Transferencias recibidas (COP)
-            <input name="transfersReceived" type="text" inputmode="numeric" value="${esc(draft.transfersReceived)}" required>
+            <input name="transfersReceived" type="text" inputmode="numeric" value="${esc(draft.transfersReceived)}" placeholder="0">
           </label>
           <label class="field">💸 Monto girado a Dayana (COP)
-            <input name="remitAmount" type="text" inputmode="numeric" value="${esc(draft.remitAmount)}" required>
+            <input name="remitAmount" type="text" inputmode="numeric" value="${esc(draft.remitAmount)}" placeholder="0">
           </label>
           <label class="field full">Referencia bancaria del giro (opcional)
             <input name="remitRef" value="${esc(draft.remitRef)}" placeholder="Ej: NEQUI-001">
           </label>
-          <label class="field full">📸 Foto obligatoria del comprobante de giro${shift.cash?.remittance?.proofImage ? ' (ya cargada ✓ · puedes reemplazarla)' : ''}
-            <input name="remitProof" type="file" accept="image/*" capture="environment">
+          <label class="field full">📸 Foto obligatoria del comprobante de giro (cámara o galería)${shift.cash?.remittance?.proofImage ? ' · ya cargada ✓' : ''}
+            <input name="remitProof" type="file" accept="image/*">
           </label>
         </div>
         <div class="form-actions row">
@@ -1586,14 +1610,14 @@ function openStartClosingModal(site, shift, onProceed) {
       <form id="wiz-form" class="stack">
         ${renderStepsBar(3)}
         <div class="notice warn">
-          <strong>Paso 3 · Total Datáfono + Foto de tirilla:</strong> recuerda hacer el <strong>cierre del datáfono</strong> antes de terminar y tomarle foto a la tirilla del total.
+          <strong>Paso 3 · Total Datáfono + Foto de tirilla:</strong> recuerda hacer el <strong>cierre del datáfono</strong> y subir la foto de la tirilla (puedes tomarla o elegirla de la galería).
         </div>
         <div class="grid2">
           <label class="field full">💳 Total Datáfono (COP)
-            <input name="voucher" type="text" inputmode="numeric" value="${esc(draft.voucher)}" required style="font-size:1.15rem;font-weight:800">
+            <input name="voucher" type="text" inputmode="numeric" value="${esc(draft.voucher)}" placeholder="0" style="font-size:1.15rem;font-weight:800">
           </label>
-          <label class="field full">📸 Foto obligatoria del cierre / tirilla del datáfono${shift.cash?.voucherProofImage ? ' (ya cargada ✓ · puedes reemplazarla)' : ''}
-            <input name="voucherProof" type="file" accept="image/*" capture="environment">
+          <label class="field full">📸 Foto obligatoria del cierre / tirilla del datáfono (cámara o galería)${shift.cash?.voucherProofImage ? ' · ya cargada ✓' : ''}
+            <input name="voucherProof" type="file" accept="image/*">
           </label>
         </div>
         <div class="form-actions row">
@@ -2993,11 +3017,11 @@ export function renderCashView(ctx) {
             <div class="cash-direct-grid">
               <label class="field">
                 <span>💵 Efectivo contado (sin base, COP)</span>
-                <input name="cashCounted" type="text" inputmode="numeric" value="${shift.cash.cashCounted || 0}" required>
+                <input name="cashCounted" type="text" inputmode="numeric" value="${shift.cash.cashCounted ? shift.cash.cashCounted : ''}" placeholder="0">
               </label>
               <label class="field">
                 <span>💳 Datáfono (equipo empresarial, COP)</span>
-                <input name="voucher" type="text" inputmode="numeric" value="${shift.cash.voucher || 0}" required>
+                <input name="voucher" type="text" inputmode="numeric" value="${shift.cash.voucher ? shift.cash.voucher : ''}" placeholder="0">
               </label>
               <label class="field">
                 <span>📲 Transferencias registradas (suma automática)</span>
@@ -3275,8 +3299,8 @@ export function bindCashEvents(ctx) {
           <div class="grid2">
             <label class="field">Monto enviado (COP)<input name="amount" type="text" inputmode="numeric" value="${shift.summary.transferBalanceDue}" required></label>
             <label class="field">Referencia bancaria<input name="reference" placeholder="Ej: REM-NEQUI-001" required></label>
-            <label class="field full">Comprobante de transferencia (toma foto con cámara o elige de galería)
-              <input name="proof" type="file" accept="image/*" capture="environment" required>
+            <label class="field full">Comprobante de transferencia (cámara o galería)
+              <input name="proof" type="file" accept="image/*" required>
             </label>
           </div>
           <div class="form-actions row">
