@@ -9,9 +9,16 @@
    ===================================================================== */
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
-import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest, getLiveBarQty, getLatestShift } from './store.js'
+import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, openNewShiftForSite, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest, getLiveBarQty, getLatestShift } from './store.js'
 import { uploadProofToStorage, compressImageFile, logout } from './auth.js'
 import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission, isStandalone, triggerInstallPWA } from './notifications.js'
+
+const WEEKDAYS_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+function weekdayNameEs(dateStr) {
+  if (!dateStr) return ''
+  const d = new Date(String(dateStr).slice(0, 10) + 'T12:00:00Z')
+  return isNaN(d.getTime()) ? '' : WEEKDAYS_ES[d.getUTCDay()]
+}
 
 const stockStatus = (val, min, warn) => {
   if (val == null) return 'unknown'
@@ -1998,6 +2005,10 @@ export function renderBoardView(ctx) {
 
     const acceptedDateRef = shift?.initialAcceptedAt || shift?.date
     const shortDay = acceptedDateRef ? dateShort(acceptedDateRef).replace(/\s+de\s+\d{4}$/i, '') : ''
+    const carriedDayName = shift?.carriedFromDate ? weekdayNameEs(shift.carriedFromDate) : ''
+    const startLabel = carriedDayName
+      ? `Quedó ${carriedDayName}`
+      : `Inicial${shortDay ? ` · ${shortDay}` : ''}`
     return `
       <button type="button" class="stock-tile ${st}" data-open-detail="${esc(site.id)}|${esc(key)}">
         <div class="row" style="align-items:center;gap:12px;flex-wrap:nowrap">
@@ -2008,9 +2019,9 @@ export function renderBoardView(ctx) {
               ${isSingle ? `<span class="small muted">${esc(prods[0].size)}</span>` : ''}
             </div>
             <div class="comparison">
-              <span><small>${period === 'open' ? `Inicial${shortDay ? ` · ${shortDay}` : ''}` : `Inicial · ${shortDay}`}</small><strong>${fmt(initSum)}</strong></span>
+              <span><small>${esc(startLabel)}</small><strong>${fmt(initSum)}</strong></span>
               ${icon('arrow-right', 20)}
-              <span><small>${period === 'open' ? 'Ahora' : 'Cierre'}</small><strong>${fmt(valSum)}</strong></span>
+              <span><small>${period === 'open' && shift?.status === 'open' ? 'Ahora' : 'Cierre'}</small><strong>${fmt(valSum)}</strong></span>
             </div>
           </div>
         </div>
@@ -2034,30 +2045,66 @@ export function renderBoardView(ctx) {
   if (isBar && view.sites.length === 1) {
     const site = view.sites[0]
     const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
-    const shift = period === 'open' ? (openShift || getLatestShift(view.shifts, site.id))
-      : (getLatestShift(view.shifts, site.id, 'closed') || openShift)
+    const lastClosed = getLatestShift(view.shifts, site.id, 'closed')
+    const shift = period === 'open' ? (openShift || lastClosed) : (lastClosed || openShift)
     const keys = filterCat === 'all-cat'
       ? view.categories
       : filterCat === 'critical'
         ? sortProdsByActivity(view.products.filter(p => p.active && (shift?.summary.sheet.find(x => x.product === p.id)?.final ?? 0) <= p.min), shift, site.id).map(p => p.id)
         : sortProdsByActivity(view.products.filter(p => p.active && p.category === filterCat), shift, site.id).map(p => p.id)
     const tiles = keys.map(k => renderTile(site, shift, k)).join('')
-    const activeBizDate = openShift?.date || businessDateBogota()
+    const todayBiz = businessDateBogota()
+    const todayDayName = weekdayNameEs(todayBiz)
+    const activeBizDate = openShift?.date || lastClosed?.date || todayBiz
+    const activeDayName = weekdayNameEs(activeBizDate)
+    const isStaleOpenShift = Boolean(openShift && openShift.date && openShift.date < todayBiz)
     const totalBarStock = (openShift?.summary?.sheet || []).reduce((a, r) => a + (r.initial || 0) + (r.final || 0) + (r.in || 0) + (r.buy || 0) + (r.transferIn || 0), 0)
     const hasBarActivity = totalBarStock > 0
     const carriedBanner = (openShift && openShift.carriedFromDate && !openShift.initialDelivered) ? (() => {
       const sheet = openShift.summary?.sheet || []
       const byCat = view.categories.map(c => `${c}: ${fmt(sheet.filter(r => r.category === c).reduce((a, r) => a + (r.initial || 0), 0))}`).join(' · ')
       const totCar = sheet.reduce((a, r) => a + (r.initial || 0), 0)
+      const prevDay = weekdayNameEs(openShift.carriedFromDate)
       return `
         <div class="notice ok stack" style="gap:4px">
-          <strong>✓ Cierre del ${dateShort(openShift.carriedFromDate)} guardado · Nueva jornada lista</strong>
-          <span class="small">Te quedaron <strong>${fmt(totCar)} unidades</strong> en barra (${byCat}). Este saldo ya quedó guardado y se sumará automáticamente al inventario inicial que te envíe José.</span>
+          <strong>✓ Turno del ${esc(activeDayName)} abierto · Arrastraste lo que quedó del ${esc(prevDay)}</strong>
+          <span class="small">Iniciaste con <strong>${fmt(totCar)} unidades</strong> (${byCat}). Caja y movimientos arrancaron limpios en \$0.</span>
+        </div>`
+    })() : ''
+    const staleShiftBanner = isStaleOpenShift ? `
+      <div class="notice warn between" style="gap:12px;flex-wrap:wrap">
+        <div>
+          <strong>⚠ Tienes pendiente cerrar el turno del ${esc(activeDayName)} (${dateShort(openShift.date)})</strong>
+          <div class="small">Hoy ya es <strong>${esc(todayDayName)}</strong>. Cierra primero el turno del ${esc(activeDayName)} para arrancar tu hoja de hoy en limpio.</div>
+        </div>
+        <button type="button" class="btn sm primary" id="btn-stale-close-go">Cerrar turno del ${esc(activeDayName)} →</button>
+      </div>` : ''
+    const closedTurnCard = !openShift ? (() => {
+      const lastDay = lastClosed ? weekdayNameEs(lastClosed.date) : ''
+      const lastUnits = lastClosed
+        ? (lastClosed.closedTotalUnits ?? (lastClosed.summary?.sheet || []).reduce((a, r) => a + (r.final || 0), 0))
+        : 0
+      return `
+        <div class="panel stack" style="border-color:rgba(34,197,94,.45);background:linear-gradient(180deg,rgba(34,197,94,.12),rgba(11,16,27,.92));gap:12px">
+          <div class="between" style="flex-wrap:wrap;gap:12px">
+            <div>
+              <span class="tag ok" style="margin-bottom:6px">✅ ${lastClosed ? `Turno del ${esc(lastDay)} cerrado` : 'Barra lista para abrir'}</span>
+              <h2 style="margin-top:4px">Empezar nuevo turno (${esc(todayDayName)} · ${dateShort(todayBiz)})</h2>
+              <p class="small muted" style="margin-top:4px">
+                ${lastClosed
+                  ? `Quedaron <strong>${fmt(lastUnits)} unidades</strong> en barra. Al tocar el botón, se abrirá la hoja limpia del <strong>${esc(todayDayName)}</strong> con caja en <strong>$0</strong> y ese saldo marcado como <strong>Quedó ${esc(lastDay)}</strong>.`
+                  : `Abre la hoja nueva del <strong>${esc(todayDayName)}</strong> para comenzar a registrar entradas y novedades.`}
+              </p>
+            </div>
+            <button type="button" class="btn ok-btn" id="btn-open-new-shift" style="min-height:48px;font-size:.95rem;padding:0 20px">▶ Empezar nuevo turno (${esc(todayDayName)})</button>
+          </div>
         </div>`
     })() : ''
 
     return `
       <div class="stack">
+        ${closedTurnCard}
+        ${staleShiftBanner}
         ${carriedBanner}
         ${renderBarAuditAlerts(view)}
         ${renderIncomingTransfersBanner(view)}
@@ -2070,7 +2117,9 @@ export function renderBoardView(ctx) {
               <div style="min-width:0">
                 <h1 style="margin-top:2px">${esc(site.name)}</h1>
                 <div class="row small muted" style="gap:8px;margin-top:4px">
-                  <span class="status-dot live"><i></i> Jornada ${dateShort(activeBizDate)} · Corte 5:00 a. m.</span>
+                  ${openShift
+                    ? `<span class="status-dot live"><i></i> Turno abierto · ${esc(activeDayName)} (${dateShort(activeBizDate)})</span>`
+                    : `<span class="status-dot"><i></i> Barra cerrada · Último turno: ${lastClosed ? `${esc(weekdayNameEs(lastClosed.date))} (${dateShort(lastClosed.date)})` : 'Ninguno'}</span>`}
                   <span>·</span>
                   <span>Responsable: <strong style="color:#fff">${esc(view.me.name)}</strong></span>
                 </div>
@@ -2107,24 +2156,18 @@ export function renderBoardView(ctx) {
           <div class="tile-grid-3">${tiles || '<div class="empty full">Sin productos para este filtro</div>'}</div>
 
           ${openShift ? (hasBarActivity ? `
-            <div class="closure-cards">
-              <div class="closure-card">
-                <div>
-                  <h3>Cierre diario</h3>
-                  <p>Registra el conteo final de esta jornada (corte automático 5:00 a. m.) en la Hoja de Cierre.</p>
-                </div>
-                <button type="button" class="btn primary" id="btn-start-closing">${icon('clipboard-list', 16)} Hacer cierre</button>
+            <div class="closure-card" style="margin-top:6px">
+              <div>
+                <h3>🔒 Cerrar turno del ${esc(activeDayName)}</h3>
+                <p>Registra efectivo, transferencias, datáfono y conteo físico final. Al finalizar se guarda esta hoja y queda lista para empezar el siguiente turno.</p>
               </div>
-              <div class="closure-card weekly">
-                <div>
-                  <h3>Cierre semanal</h3>
-                  <p>Cierra la jornada y pasa el conteo final automáticamente como Inicial del siguiente turno.</p>
-                </div>
-                <button type="button" class="btn danger" id="btn-bar-close-now">Cerrar barra</button>
+              <div class="row" style="gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn primary" id="btn-start-closing">${icon('clipboard-list', 16)} ${openShift.cash?.closureRegistered ? 'Revisar cierre / Hoja' : `Hacer cierre del ${esc(activeDayName)}`}</button>
+                ${openShift.cash?.closureRegistered ? `<button type="button" class="btn danger" id="btn-bar-close-now">✓ Finalizar y cerrar turno</button>` : ''}
               </div>
             </div>` : `
             <div class="notice small">
-              <strong>Sin movimientos todavía:</strong> cuando confirmes inventario inicial o registres entradas en esta barra se habilitarán automáticamente las opciones de cierre.
+              <strong>Sin movimientos todavía:</strong> cuando confirmes inventario inicial o registres entradas en esta barra se habilitará automáticamente el cierre del turno.
             </div>`) : ''}
         </article>
       </div>`
@@ -2244,6 +2287,25 @@ export function bindBoardEvents(ctx) {
   if (view.role === 'bar' && view.sites.length === 1) {
     const site = view.sites[0]
     const openShift = view.shifts.find(sh => sh.location === site.id && sh.status === 'open')
+
+    const openNewShiftBtn = document.getElementById('btn-open-new-shift')
+    if (openNewShiftBtn) {
+      openNewShiftBtn.onclick = () => {
+        mutate(raw => openNewShiftForSite(raw, site.id, view.me.id))
+        uiState.period = 'open'
+        toast(`✓ Nuevo turno del ${weekdayNameEs(businessDateBogota())} abierto`)
+        rerender()
+      }
+    }
+
+    const staleGoBtn = document.getElementById('btn-stale-close-go')
+    if (staleGoBtn && openShift) {
+      staleGoBtn.onclick = () => openStartClosingModal(site, openShift, () => {
+        uiState.tab = 'hoja'
+        history.replaceState(null, '', '#hoja')
+        rerender()
+      })
+    }
 
     const closeGoBtn = document.getElementById('btn-start-closing')
     if (closeGoBtn && openShift) {

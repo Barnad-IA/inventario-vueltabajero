@@ -431,7 +431,8 @@ export function saveRawState(state) {
   }
 }
 
-/* Empalme automático: cierra la jornada actual y abre la siguiente con Inicial = Final */
+/* Cierre de turno: archiva la jornada cerrada y actualiza el stock físico.
+   El siguiente turno se abre explícitamente cuando el jefe de barra pulsa "Empezar nuevo turno". */
 export function closeShiftAndCarryOver(raw, shiftId) {
   const sh = raw.shifts.find(x => x.id === shiftId)
   if (!sh || sh.status === 'closed') return null
@@ -444,7 +445,7 @@ export function closeShiftAndCarryOver(raw, shiftId) {
 
   // Sincronizar stock físico de la sede con el conteo final cerrado
   if (!raw.stock[sh.location]) raw.stock[sh.location] = {}
-  const nextLines = {}
+  let totalCarry = 0
   for (const p of raw.products) {
     const prevLine = sh.lines[p.id] || { initial: 0, final: 0, price: p.price, cost: p.cost, method: 'physical' }
     const row = sheetMap[p.id]
@@ -452,54 +453,67 @@ export function closeShiftAndCarryOver(raw, shiftId) {
       ? Math.max(0, Number(prevLine.final))
       : Math.max(0, Number(row?.total ?? 0))
     raw.stock[sh.location][p.id] = { qty: carryQty, at: closedAt }
+    totalCarry += carryQty
+  }
+  sh.closedTotalUnits = totalCarry
+  return sh
+}
+
+/* Abre explícitamente una nueva hoja/turno para hoy (Viernes/Sábado/Domingo/Festivo)
+   arrastrando lo que quedó del último cierre como "Quedó [día anterior]". */
+export function openNewShiftForSite(raw, siteId, userId) {
+  const alreadyOpen = raw.shifts.find(x => x.location === siteId && x.status === 'open')
+  if (alreadyOpen) return alreadyOpen
+  const lastClosed = getLatestShift(raw.shifts, siteId, 'closed')
+  const openedAt = nowIso()
+  const bizDate = todayBogota()
+  const nextLines = {}
+  let carriedTotal = 0
+  for (const p of raw.products) {
+    const carryQty = lastClosed
+      ? Math.max(0, Number(lastClosed.lines?.[p.id]?.final ?? raw.stock?.[siteId]?.[p.id]?.qty ?? 0))
+      : Math.max(0, Number(raw.stock?.[siteId]?.[p.id]?.qty ?? 0))
     nextLines[p.id] = {
       initial: carryQty,
       final: carryQty,
       price: p.price,
       cost: p.cost,
-      method: p.category === 'Cervezas' ? 'caps' : 'physical',
-      at: closedAt
+      method: 'physical',
+      at: openedAt
+    }
+    carriedTotal += carryQty
+  }
+  const nextShift = {
+    id: uid(`sh-${siteId.slice(0, 4)}`),
+    location: siteId,
+    date: bizDate,
+    user: userId || lastClosed?.user || 'u-luis',
+    status: 'open',
+    initialDelivered: false,
+    carriedFromDate: lastClosed?.date || null,
+    carriedTotalUnits: carriedTotal,
+    openedAt,
+    closedAt: null,
+    lines: nextLines,
+    audits: {},
+    cash: {
+      cashCounted: 0,
+      voucher: 0,
+      voucherProofImage: null,
+      closureRegistered: false,
+      auditLog: [],
+      transfers: [],
+      discounts: [],
+      payroll: [],
+      receivables: [],
+      reservations: [],
+      recompras: [],
+      remittance: { declared: false, amount: 0, declaredAt: null, declaredBy: null, reference: '', proofImage: null, confirmed: false, confirmedAt: null, confirmedBy: null },
+      note: ''
     }
   }
-
-  // Abrir automáticamente la jornada del día siguiente con Inicial = Final de hoy
-  const nextDate = addDays(sh.date, 1)
-  const alreadyOpen = raw.shifts.find(x => x.location === sh.location && x.status === 'open')
-  if (!alreadyOpen) {
-    const carriedTotal = Object.values(nextLines).reduce((a, l) => a + Number(l.initial || 0), 0)
-    const nextShift = {
-      id: uid(`sh-${sh.location.slice(0, 4)}`),
-      location: sh.location,
-      date: nextDate,
-      user: sh.user,
-      status: 'open',
-      initialDelivered: false,
-      carriedFromDate: sh.date,
-      carriedTotalUnits: carriedTotal,
-      openedAt: closedAt,
-      closedAt: null,
-      lines: nextLines,
-      audits: {},
-      cash: {
-        cashCounted: 0,
-        voucher: 0,
-        voucherProofImage: null,
-        closureRegistered: false,
-        auditLog: [],
-        transfers: [],
-        discounts: [],
-        payroll: [],
-        receivables: [],
-        reservations: [],
-        recompras: [],
-        remittance: { declared: false, amount: 0, declaredAt: null, declaredBy: null, reference: '', proofImage: null, confirmed: false, confirmedAt: null, confirmedBy: null },
-        note: ''
-      }
-    }
-    raw.shifts.push(nextShift)
-    return nextShift
-  }
-  return alreadyOpen
+  raw.shifts.push(nextShift)
+  return nextShift
 }
 
 export function resetDemoState() {
