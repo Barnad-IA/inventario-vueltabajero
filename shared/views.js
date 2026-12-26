@@ -465,12 +465,8 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
   }
   const activeProds = view.products.filter(p => p.active)
   const myShift = view.shifts.find(sh => sh.id === shiftId)
-  const sortedProds = [...activeProds].sort((a, b) => {
-    const qa = myShift?.lines[a.id]?.final ?? view.stock[locationId]?.[a.id]?.qty ?? 0
-    const qb = myShift?.lines[b.id]?.final ?? view.stock[locationId]?.[b.id]?.qty ?? 0
-    return (qb > 0 ? 1000000 : 0) + qb - ((qa > 0 ? 1000000 : 0) + qa)
-  })
-  let rows = [{ product: sortedProds[0]?.id || '', qty: '1' }]
+  const sortedProds = [...activeProds].sort((a, b) => a.name.localeCompare(b.name, 'es'))
+  let rows = [{ product: '', qty: '' }]
   let currentKind = presetKind || 'buy'
 
   const renderKindExtras = k => {
@@ -551,6 +547,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
             ${rows.map((r, idx) => `
               <div class="row" style="gap:8px;flex-wrap:nowrap;align-items:center">
                 <select data-qm-prod="${idx}" style="flex:1;min-width:0" required>
+                  <option value="" ${!r.product ? 'selected' : ''} disabled>— Selecciona un producto —</option>
                   ${sortedProds.map(p => {
                     const av = myShift?.lines[p.id]?.final ?? view.stock[locationId]?.[p.id]?.qty ?? 0
                     return `<option value="${esc(p.id)}" ${p.id === r.product ? 'selected' : ''}>${esc(p.name)}${showAvail ? ` · Disp: ${fmt(av)}` : ''} (${esc(p.category)})</option>`
@@ -595,9 +592,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     })
     const addRowBtn = dlg.querySelector('#btn-qm-add-row')
     if (addRowBtn) addRowBtn.onclick = () => {
-      const used = new Set(rows.map(r => r.product))
-      const nextProd = sortedProds.find(p => !used.has(p.id)) || sortedProds[0]
-      rows.push({ product: nextProd?.id || '', qty: '1' })
+      rows.push({ product: '', qty: '' })
       mountQm()
     }
 
@@ -622,6 +617,7 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       // Validar y consolidar todas las filas
       const merged = new Map()
       for (const r of rows) {
+        if (!r.product) return toast('Selecciona el producto en todas las filas.', true)
         const parsed = parseStrictQty(r.qty)
         if (!parsed.ok || parsed.value < 1) return toast('Todas las cantidades deben ser enteros mayores a 0.', true)
         merged.set(r.product, (merged.get(r.product) || 0) + parsed.value)
@@ -798,12 +794,8 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
 
 function openInternalCreditModal(view, site, shift, rerender) {
   const activeProds = view.products.filter(p => p.active)
-  const sortedProds = [...activeProds].sort((a, b) => {
-    const qa = shift.lines[a.id]?.final ?? view.stock[site.id]?.[a.id]?.qty ?? 0
-    const qb = shift.lines[b.id]?.final ?? view.stock[site.id]?.[b.id]?.qty ?? 0
-    return (qb > 0 ? 1000000 : 0) + qb - ((qa > 0 ? 1000000 : 0) + qa)
-  })
-  let rows = [{ product: sortedProds[0]?.id || '', qty: '1' }]
+  const sortedProds = [...activeProds].sort((a, b) => a.name.localeCompare(b.name, 'es'))
+  let rows = [{ product: '', qty: '' }]
   const draft = { creditType: 'payroll_deduction', debtor: '', authorizedBy: '', note: '' }
 
   const mountCr = () => {
@@ -821,6 +813,7 @@ function openInternalCreditModal(view, site, shift, rerender) {
             ${rows.map((r, idx) => `
               <div class="row" style="gap:8px;flex-wrap:nowrap;align-items:center">
                 <select data-cr-prod="${idx}" style="flex:1;min-width:0" required>
+                  <option value="" ${!r.product ? 'selected' : ''} disabled>— Selecciona un producto —</option>
                   ${sortedProds.map(p => {
                     const avail = shift.lines[p.id]?.final ?? view.stock[site.id]?.[p.id]?.qty ?? 0
                     return `<option value="${esc(p.id)}" ${p.id === r.product ? 'selected' : ''}>${esc(p.name)} · Disp: ${fmt(avail)} (${money(p.price)})</option>`
@@ -864,9 +857,7 @@ function openInternalCreditModal(view, site, shift, rerender) {
     dlg.querySelectorAll('[data-cr-del]').forEach(btn => { btn.onclick = () => { syncDraft(); rows.splice(+btn.dataset.crDel, 1); mountCr() } })
     dlg.querySelector('#btn-cr-add-row').onclick = () => {
       syncDraft()
-      const used = new Set(rows.map(r => r.product))
-      const nextProd = sortedProds.find(p => !used.has(p.id)) || sortedProds[0]
-      rows.push({ product: nextProd?.id || '', qty: '1' })
+      rows.push({ product: '', qty: '' })
       mountCr()
     }
 
@@ -875,6 +866,7 @@ function openInternalCreditModal(view, site, shift, rerender) {
       syncDraft()
       const merged = new Map()
       for (const r of rows) {
+        if (!r.product) return toast('Selecciona el producto en todas las filas.', true)
         const parsed = parseStrictQty(r.qty)
         if (!parsed.ok || parsed.value < 1) return toast('Todas las cantidades deben ser enteros mayores a 0.', true)
         merged.set(r.product, (merged.get(r.product) || 0) + parsed.value)
@@ -983,14 +975,10 @@ function openSendTransferModal(view, rerender) {
     .map(l => SITES.find(x => x.id === l.id) || { id: l.id, name: l.name, color: '#38bdf8', logo: '' })
 
   const myOpen = view.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
-  const sortedProds = [...view.products.filter(p => p.active)].sort((a, b) => {
-    const qa = myOpen?.lines[a.id]?.final ?? view.stock[mySiteId]?.[a.id]?.qty ?? 0
-    const qb = myOpen?.lines[b.id]?.final ?? view.stock[mySiteId]?.[b.id]?.qty ?? 0
-    return (qb > 0 ? 1000000 : 0) + qb - ((qa > 0 ? 1000000 : 0) + qa)
-  })
+  const sortedProds = [...view.products.filter(p => p.active)].sort((a, b) => a.name.localeCompare(b.name, 'es'))
 
   let chosenDest = otherSites[0]?.id || ''
-  let rows = [{ product: sortedProds[0]?.id || '', qty: '1' }]
+  let rows = [{ product: '', qty: '' }]
   let reasonDraft = ''
 
   const mountSend = () => {
@@ -1015,6 +1003,7 @@ function openSendTransferModal(view, rerender) {
           ${rows.map((r, idx) => `
             <div class="row" style="gap:8px;flex-wrap:nowrap;align-items:center">
               <select data-tr-prod="${idx}" style="flex:1;min-width:0" required>
+                <option value="" ${!r.product ? 'selected' : ''} disabled>— Selecciona un producto —</option>
                 ${sortedProds.map(p => {
                   const avail = myOpen?.lines[p.id]?.final ?? view.stock[mySiteId]?.[p.id]?.qty ?? 0
                   return `<option value="${esc(p.id)}" ${p.id === r.product ? 'selected' : ''}>${esc(p.name)} · Disp: ${fmt(avail)} uds (${esc(p.category)})</option>`
@@ -1043,9 +1032,7 @@ function openSendTransferModal(view, rerender) {
     dlg.querySelectorAll('[data-tr-qty]').forEach(inp => { inp.oninput = e => { rows[+inp.dataset.trQty].qty = e.target.value } })
     dlg.querySelectorAll('[data-tr-del]').forEach(btn => { btn.onclick = () => { rows.splice(+btn.dataset.trDel, 1); mountSend() } })
     dlg.querySelector('#btn-tr-add-row').onclick = () => {
-      const used = new Set(rows.map(r => r.product))
-      const nextProd = sortedProds.find(p => !used.has(p.id)) || sortedProds[0]
-      rows.push({ product: nextProd?.id || '', qty: '1' })
+      rows.push({ product: '', qty: '' })
       mountSend()
     }
 
@@ -1054,6 +1041,7 @@ function openSendTransferModal(view, rerender) {
       if (!chosenDest) return toast('Selecciona la discoteca de destino.', true)
       const merged = new Map()
       for (const r of rows) {
+        if (!r.product) return toast('Selecciona el producto en todas las filas.', true)
         const parsed = parseStrictQty(r.qty)
         if (!parsed.ok || parsed.value < 1) return toast('Ingresa cantidades válidas (enteros mayores a 0).', true)
         merged.set(r.product, (merged.get(r.product) || 0) + parsed.value)
@@ -1158,14 +1146,16 @@ function openSendTransferModal(view, rerender) {
 function openRequestTransferModal(view, rerender) {
   const mySiteId = view.me.locations[0]
   const mySite = view.sites.find(s => s.id === mySiteId) || { id: mySiteId, name: mySiteId }
+  const alphaProds = [...view.products.filter(p => p.active)].sort((a, b) => a.name.localeCompare(b.name, 'es'))
   formModal(`Pedir producto para ${mySite.name}`, `
-    <div class="notice full">El sistema consultará automáticamente el stock de las otras 3 barras y <strong>avisará únicamente a las que sí tengan disponibilidad</strong>.</div>
+    <div class="notice full">El sistema consultará automáticamente el stock de las otras barras y <strong>avisará únicamente a las que sí tengan disponibilidad</strong>.</div>
     <label class="field full">¿Qué producto necesitas?
       <select name="product" required>
-        ${view.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
+        <option value="" selected disabled>— Selecciona un producto —</option>
+        ${alphaProds.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)})</option>`).join('')}
       </select>
     </label>
-    <label class="field">Cantidad que pides (uds)<input name="qty" type="text" inputmode="numeric" value="2" required></label>
+    <label class="field">Cantidad que pides (uds)<input name="qty" type="text" inputmode="numeric" placeholder="Cant." required></label>
     <label class="field">Motivo (opcional)<input name="reason" placeholder="Opcional · Ej: Nos quedamos sin stock"></label>
   `, data => {
     const parsed = parseStrictQty(data.qty)
