@@ -1600,7 +1600,7 @@ function renderIncomingTransfersBanner(view) {
         </div>
       </section>`
   }
-  return html
+  return `<div class="transfers-banner-grid">${html}</div>`
 }
 
 function openStartClosingModal(site, shift, onProceed) {
