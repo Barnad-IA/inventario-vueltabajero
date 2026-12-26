@@ -10,7 +10,7 @@
 
 import { esc, fmt, money, dateShort, timeShort, icon, toast, modal, formModal, bottleSvg } from './ui.js'
 import { mutate, exportShiftsCSV, CATEGORY_HERO_IMAGE, SITES, closeShiftAndCarryOver, businessDateBogota, isMadrugadaCutoff, findEligibleBarsForRequest, getLiveBarQty, getLatestShift } from './store.js'
-import { uploadProofToStorage, logout } from './auth.js'
+import { uploadProofToStorage, compressImageFile, logout } from './auth.js'
 import { haptic, sendCriticalAlert, notificationsStatus, requestAlertsPermission, isStandalone, triggerInstallPWA } from './notifications.js'
 
 const stockStatus = (val, min, warn) => {
@@ -28,14 +28,40 @@ function parseStrictQty(rawVal) {
 }
 
 // UX sin fricción: al tocar cualquier campo numérico que esté en "0", se limpia automáticamente
+// + Separador de miles en vivo ($ 2.281.000) debajo de campos de dinero + bloqueo anti doble-toque
+const MONEY_FIELD_NAMES = new Set(['cashCounted', 'voucher', 'transfersReceived', 'remitAmount', 'amount', 'newValue', 'unitCost', 'price', 'cost'])
+function updateMoneyHint(el) {
+  if (!el || el.tagName !== 'INPUT' || !MONEY_FIELD_NAMES.has(el.name)) return
+  let hint = el.parentElement?.querySelector('.money-preview-hint')
+  const raw = el.value.trim()
+  if (!raw || !/^\d+$/.test(raw)) {
+    if (hint) hint.remove()
+    return
+  }
+  const num = parseInt(raw, 10)
+  if (!hint && el.parentElement) {
+    hint = document.createElement('span')
+    hint.className = 'money-preview-hint'
+    el.insertAdjacentElement('afterend', hint)
+  }
+  if (hint) hint.textContent = `→ ${money(num)}`
+}
+
 if (typeof document !== 'undefined' && !window.__vbAutoZeroBound) {
   window.__vbAutoZeroBound = true
   document.addEventListener('focusin', e => {
     const el = e.target
-    if (el && el.tagName === 'INPUT' && el.getAttribute('inputmode') === 'numeric' && el.value.trim() === '0') {
-      el.dataset.wasZero = '1'
-      el.value = ''
+    if (el && el.tagName === 'INPUT' && el.getAttribute('inputmode') === 'numeric') {
+      if (el.value.trim() === '0') {
+        el.dataset.wasZero = '1'
+        el.value = ''
+      }
+      updateMoneyHint(el)
     }
+  })
+  document.addEventListener('input', e => {
+    const el = e.target
+    if (el && el.tagName === 'INPUT' && MONEY_FIELD_NAMES.has(el.name)) updateMoneyHint(el)
   })
   document.addEventListener('focusout', e => {
     const el = e.target
@@ -46,14 +72,29 @@ if (typeof document !== 'undefined' && !window.__vbAutoZeroBound) {
       }
     }
   })
+  // Bloqueo anti doble-toque global en formularios
+  document.addEventListener('submit', e => {
+    const form = e.target
+    if (!form || form.tagName !== 'FORM') return
+    const btn = form.querySelector('button[type="submit"]')
+    if (!btn || btn.disabled) return
+    if (form.dataset.vbSubmitting === '1') {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    form.dataset.vbSubmitting = '1'
+    setTimeout(() => { delete form.dataset.vbSubmitting }, 750)
+  }, true)
 }
 
-function readFileAsDataURL(file) {
+async function readFileAsDataURL(file) {
+  const optimized = await compressImageFile(file)
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
     reader.onerror = () => reject(new Error('No se pudo leer la imagen del comprobante.'))
-    reader.readAsDataURL(file)
+    reader.readAsDataURL(optimized)
   })
 }
 
@@ -839,11 +880,31 @@ function openInternalCreditModal(view, site, shift, rerender) {
             <input name="note" id="cr-note" value="${esc(draft.note)}" placeholder="Opcional · Ej: Consumo en turno">
           </label>
         </div>
+        <div class="between panel" id="cr-live-total" style="padding:10px 14px;background:rgba(56,189,248,.08);border-color:rgba(56,189,248,.35)">
+          <span class="small">Total a cargar a cartera</span>
+          <strong class="money info" id="cr-live-total-val">$0 (0 uds)</strong>
+        </div>
         <div class="form-actions row">
           <button type="button" class="btn ghost" data-cancel-credit>Cancelar</button>
           <button type="submit" class="btn primary">${icon('check', 16)} Registrar (${rows.length})</button>
         </div>
       </form>`, true)
+
+    const updateCrLiveTotal = () => {
+      let sum = 0
+      let uds = 0
+      for (const r of rows) {
+        const p = activeProds.find(x => x.id === r.product)
+        const q = parseStrictQty(r.qty)
+        if (p && q.ok && q.value > 0) {
+          sum += (shift.lines[p.id]?.price ?? p.price ?? 0) * q.value
+          uds += q.value
+        }
+      }
+      const el = dlg.querySelector('#cr-live-total-val')
+      if (el) el.textContent = `${money(sum)} (${fmt(uds)} uds)`
+    }
+    updateCrLiveTotal()
 
     const syncDraft = () => {
       draft.creditType = dlg.querySelector('#cr-type')?.value || draft.creditType
@@ -852,8 +913,8 @@ function openInternalCreditModal(view, site, shift, rerender) {
       draft.note = dlg.querySelector('#cr-note')?.value || ''
     }
     dlg.querySelector('[data-cancel-credit]').onclick = () => dlg.close()
-    dlg.querySelectorAll('[data-cr-prod]').forEach(sel => { sel.onchange = e => { rows[+sel.dataset.crProd].product = e.target.value } })
-    dlg.querySelectorAll('[data-cr-qty]').forEach(inp => { inp.oninput = e => { rows[+inp.dataset.crQty].qty = e.target.value } })
+    dlg.querySelectorAll('[data-cr-prod]').forEach(sel => { sel.onchange = e => { rows[+sel.dataset.crProd].product = e.target.value; updateCrLiveTotal() } })
+    dlg.querySelectorAll('[data-cr-qty]').forEach(inp => { inp.oninput = e => { rows[+inp.dataset.crQty].qty = e.target.value; updateCrLiveTotal() } })
     dlg.querySelectorAll('[data-cr-del]').forEach(btn => { btn.onclick = () => { syncDraft(); rows.splice(+btn.dataset.crDel, 1); mountCr() } })
     dlg.querySelector('#btn-cr-add-row').onclick = () => {
       syncDraft()
@@ -977,7 +1038,7 @@ function openSendTransferModal(view, rerender) {
   const myOpen = view.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
   const sortedProds = [...view.products.filter(p => p.active)].sort((a, b) => a.name.localeCompare(b.name, 'es'))
 
-  let chosenDest = otherSites[0]?.id || ''
+  let chosenDest = ''
   let rows = [{ product: '', qty: '' }]
   let reasonDraft = ''
 

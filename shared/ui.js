@@ -60,12 +60,20 @@ function getDialog() {
 
 export function closeModal() {
   const dlg = getDialog()
+  dlg._dirty = false
   if (dlg.open) dlg.close()
   dlg.innerHTML = ''
 }
 
+function tryCloseModalGuarded() {
+  const dlg = getDialog()
+  if (dlg._dirty && !confirm('¿Salir sin guardar? Perderás los datos que escribiste en este formulario.')) return
+  closeModal()
+}
+
 export function modal(title, bodyHtml, wide = false) {
   const dlg = getDialog()
+  dlg._dirty = false
   dlg.className = wide ? 'wide' : ''
   dlg.innerHTML = `
     <div class="modal-head between">
@@ -73,7 +81,22 @@ export function modal(title, bodyHtml, wide = false) {
       <button class="icon-btn" type="button" data-close-modal aria-label="Cerrar">${icon('x', 20)}</button>
     </div>
     <div class="modal-body">${bodyHtml}</div>`
-  dlg.querySelector('[data-close-modal]').onclick = closeModal
+  dlg.querySelector('[data-close-modal]').onclick = tryCloseModalGuarded
+  if (!dlg._guardBound) {
+    dlg._guardBound = true
+    dlg.addEventListener('input', () => { dlg._dirty = true })
+    dlg.addEventListener('change', () => { dlg._dirty = true })
+    dlg.addEventListener('cancel', e => {
+      if (dlg._dirty && !confirm('¿Salir sin guardar? Perderás los datos que escribiste en este formulario.')) {
+        e.preventDefault()
+      } else {
+        dlg._dirty = false
+      }
+    })
+    dlg.addEventListener('click', e => {
+      if (e.target === dlg) tryCloseModalGuarded()
+    })
+  }
   if (!dlg.open) dlg.showModal()
   return dlg
 }
@@ -87,15 +110,23 @@ export function formModal(title, fieldsHtml, onSave, submitText = 'Guardar', wid
         <button type="submit" class="btn primary">${esc(submitText)}</button>
       </div>
     </form>`, wide)
-  dlg.querySelector('[data-cancel]').onclick = closeModal
-  dlg.querySelector('#modal-form').onsubmit = e => {
+  dlg.querySelector('[data-cancel]').onclick = tryCloseModalGuarded
+  let submitting = false
+  dlg.querySelector('#modal-form').onsubmit = async e => {
     e.preventDefault()
+    if (submitting) return
+    const submitBtn = e.currentTarget.querySelector('button[type="submit"]')
+    submitting = true
+    if (submitBtn) submitBtn.disabled = true
     const data = Object.fromEntries(new FormData(e.currentTarget))
     try {
-      const res = onSave(data, e.currentTarget)
+      const res = await onSave(data, e.currentTarget)
       if (res !== false) closeModal()
     } catch (err) {
       toast(err.message || 'Revisa los datos ingresados.', true)
+    } finally {
+      submitting = false
+      if (submitBtn && dlg.open) submitBtn.disabled = false
     }
   }
 }
@@ -145,6 +176,29 @@ export function renderTopbar({ roleLabel, tabs, activeTab, roleColor, extraRight
 
 export function bindTopbarTools(rerender) {
   initPWA()
+  // Indicador visual de conexión (avisa si se cae el Wi-Fi / datos en la barra)
+  let offBar = document.getElementById('vb-offline-bar')
+  if (!offBar) {
+    offBar = document.createElement('div')
+    offBar.id = 'vb-offline-bar'
+    offBar.className = 'offline-banner'
+    offBar.textContent = '⚠ Sin conexión a internet · Tus registros se guardan en este celular y se sincronizarán al volver la señal.'
+    document.body.prepend(offBar)
+  }
+  const syncNetUI = () => { offBar.hidden = navigator.onLine }
+  syncNetUI()
+  if (!window.__vbNetListeners) {
+    window.__vbNetListeners = true
+    window.addEventListener('offline', () => {
+      const b = document.getElementById('vb-offline-bar')
+      if (b) b.hidden = false
+    })
+    window.addEventListener('online', () => {
+      const b = document.getElementById('vb-offline-bar')
+      if (b) b.hidden = true
+      toast('✓ Conexión restablecida · sincronizando…')
+    })
+  }
   const menuBtn = document.getElementById('btn-nav-menu')
   const menuPanel = document.getElementById('nav-menu-panel')
   if (menuBtn && menuPanel) {

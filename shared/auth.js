@@ -146,21 +146,54 @@ export async function requireAuth(expectedRole) {
   return profile
 }
 
+export async function compressImageFile(file, maxSide = 1280, quality = 0.78) {
+  try {
+    if (!file || !file.type?.startsWith('image/') || file.type === 'image/svg+xml' || file.size < 180000) return file
+    const url = URL.createObjectURL(file)
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image()
+        el.onload = () => resolve(el)
+        el.onerror = reject
+        el.src = url
+      })
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1))
+      const w = Math.max(1, Math.round(img.naturalWidth * scale))
+      const h = Math.max(1, Math.round(img.naturalHeight * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, w, h)
+      ctx.drawImage(img, 0, 0, w, h)
+      const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', quality))
+      if (!blob || blob.size >= file.size) return file
+      return new File([blob], (file.name || 'comprobante').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  } catch {
+    return file
+  }
+}
+
 export async function uploadProofToStorage(file, siteId) {
   const token = await getValidAccessToken()
   const { url, anonKey } = INV_CONFIG.supabase
   if (!token || !url) return null
-  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
+  const optimized = await compressImageFile(file)
+  const ext = (optimized.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
   const path = `${siteId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`
   const up = await fetch(`${url}/storage/v1/object/comprobantes/${path}`, {
     method: 'POST',
     headers: {
       apikey: anonKey,
       Authorization: `Bearer ${token}`,
-      'Content-Type': file.type || 'image/jpeg',
+      'Content-Type': optimized.type || 'image/jpeg',
       'x-upsert': 'false'
     },
-    body: file
+    body: optimized
   })
   if (!up.ok) return null
 

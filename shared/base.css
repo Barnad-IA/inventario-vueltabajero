@@ -953,6 +953,26 @@ tr.clickable-row:hover { background: rgba(56, 189, 248, .08); }
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .compact-table-wrap { max-width: 760px; }
+.offline-banner {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  background: #7f1d1d;
+  color: #fef2f2;
+  border-bottom: 1px solid rgba(248,113,113,.45);
+  text-align: center;
+  padding: 8px 14px;
+  font-size: .8rem;
+  font-weight: 700;
+}
+.money-preview-hint {
+  display: block;
+  margin-top: 3px;
+  font-size: .78rem;
+  font-weight: 800;
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+}
 dialog #toast {
   position: fixed;
   left: 50%;
