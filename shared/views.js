@@ -1713,8 +1713,8 @@ function openStartClosingModal(site, shift, onProceed) {
         draft.remitAmount = String(pRem.value)
         draft.remitRef = String(fd.get('remitRef') || '').trim()
         const file = form.remitProof?.files?.[0]
-        if (pRem.value > 0 && !file && !shift.cash?.remittance?.proofImage) {
-          return toast('Debes tomar o adjuntar la foto obligatoria del comprobante de transferencia.', true)
+        if ((pTr.value > 0 || pRem.value > 0) && !file && !shift.cash?.remittance?.proofImage) {
+          return toast('Debes subir la foto obligatoria del comprobante de transferencia (cámara o galería).', true)
         }
         let proofUrl = null
         if (file) {
@@ -1762,7 +1762,7 @@ function openStartClosingModal(site, shift, onProceed) {
               reference: '',
               declaredAt: null,
               declaredBy: null,
-              proofImage: null,
+              proofImage: pTr.value > 0 ? (proofUrl || prevRem.proofImage || null) : null,
               confirmed: false,
               confirmedAt: null,
               confirmedBy: null
@@ -1842,11 +1842,15 @@ function openCloseBarSummaryModal(view, shift, rerender) {
   const pendingIn = (view.transfers || []).filter(t => t.status === 'transit' && t.to === shift.location)
   const totalInvActivity = catRows.reduce((a, r) => a + r.before + r.after + Math.abs(r.sold), 0)
   const missingWizard = !shift.cash?.closureRegistered
-  const hasBlockers = negRows.length > 0 || emptyRows.length > 0 || pendingIn.length > 0 || totalInvActivity === 0 || missingWizard
+  const missingTransferProof = (sm.transfersTotal > 0 || (sm.remittance?.amount || 0) > 0) && !shift.cash?.remittance?.proofImage
+  const missingVoucherProof = sm.voucher > 0 && !shift.cash?.voucherProofImage
+  const hasBlockers = negRows.length > 0 || emptyRows.length > 0 || pendingIn.length > 0 || totalInvActivity === 0 || missingWizard || missingTransferProof || missingVoucherProof
   const dlg = modal(`Confirmar cierre de barra · ${site?.name || shift.location}`, `
     <div class="stack">
       ${totalInvActivity === 0 ? `<div class="notice bad"><strong>Sin movimientos para cerrar:</strong> Esta barra no tiene inventario inicial ni movimientos registrados todavía.</div>` : ''}
       ${missingWizard ? `<div class="notice bad"><strong>Completa primero el Cierre Guiado:</strong> Pulsa <strong>Hacer cierre</strong> en <em>Mi Barra</em> para registrar Efectivo, Transferencias (con foto), Datáfono (con foto) y conteo de productos antes de cerrar definitivamente.</div>` : ''}
+      ${missingTransferProof ? `<div class="notice bad"><strong>Falta foto de Transferencias:</strong> Registraste ${money(Math.max(sm.transfersTotal, sm.remittance?.amount || 0))} en transferencias pero falta adjuntar la foto del comprobante.</div>` : ''}
+      ${missingVoucherProof ? `<div class="notice bad"><strong>Falta foto del Datáfono:</strong> Registraste ${money(sm.voucher)} en datáfono pero falta adjuntar la foto de la tirilla de cierre.</div>` : ''}
       ${emptyRows.length ? `<div class="notice bad"><strong>Productos sin contar (${emptyRows.length}):</strong> ${emptyRows.map(r => esc(r.name)).slice(0, 4).join(', ')}. Anota el conteo final (o 0 si se acabó) en <strong>Hoja de Cierre</strong>.</div>` : ''}
       ${negRows.length ? `<div class="notice bad"><strong>No puedes cerrar todavía:</strong> Hay ${negRows.length} producto(s) con conteo final mayor al disponible (${negRows.map(r => esc(r.name)).slice(0, 3).join(', ')}). Corrige el conteo en <strong>Hoja de Cierre</strong>.</div>` : ''}
       ${pendingIn.length ? `<div class="notice bad"><strong>Traslados sin recibir:</strong> Tienes ${pendingIn.length} traslado(s) en camino hacia tu barra. Confirma que llegaron antes de cerrar para que no salga descuadre.</div>` : ''}
@@ -3144,6 +3148,10 @@ export function renderCashView(ctx) {
             </div>
             <div class="between" style="gap:12px;flex-wrap:wrap">
               <label class="field" style="flex:1;min-width:220px">
+                <span>📸 Foto obligatoria tirilla Datáfono (si Datáfono > \$0 · cámara o galería)${shift.cash.voucherProofImage ? ' · ya cargada ✓' : ''}</span>
+                <input name="voucherProof" type="file" accept="image/*">
+              </label>
+              <label class="field" style="flex:1;min-width:220px">
                 <span>Observación de cuadre (opcional)</span>
                 <input name="note" value="${esc(shift.cash.note || '')}" placeholder="Ej: Efectivo entregado a José / diferencia por revisar">
               </label>
@@ -3345,7 +3353,7 @@ export function bindCashEvents(ctx) {
 
   const directForm = document.getElementById('direct-cash-form')
   if (directForm) {
-    directForm.onsubmit = e => {
+    directForm.onsubmit = async e => {
       e.preventDefault()
       const fd = new FormData(directForm)
       const pCash = parseStrictQty(fd.get('cashCounted'))
@@ -3353,10 +3361,22 @@ export function bindCashEvents(ctx) {
       if (!pCash.ok || !pVouch.ok) {
         return toast('Solo se permiten números enteros positivos en Efectivo y Datáfono (sin negativos ni letras).', true)
       }
+      const vFile = directForm.voucherProof?.files?.[0]
+      if (pVouch.value > 0 && !vFile && !shift.cash?.voucherProofImage) {
+        return toast('Debes subir la foto obligatoria de la tirilla del datáfono (cámara o galería).', true)
+      }
+      let vProofUrl = null
+      if (vFile) {
+        const btn = directForm.querySelector('[type=submit]')
+        if (btn) { btn.disabled = true; btn.textContent = 'Subiendo foto…' }
+        const remoteUrl = await uploadProofToStorage(vFile, shift.location).catch(() => null)
+        vProofUrl = remoteUrl || await readFileAsDataURL(vFile).catch(() => null)
+      }
       mutate(raw => {
         const sh = raw.shifts.find(x => x.id === shift.id)
         sh.cash.cashCounted = pCash.value
         sh.cash.voucher = pVouch.value
+        if (vProofUrl) sh.cash.voucherProofImage = vProofUrl
         sh.cash.note = String(fd.get('note') || '').trim()
       })
       toast('Efectivo y datáfono guardados · cuadre actualizado')
