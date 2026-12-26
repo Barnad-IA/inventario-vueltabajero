@@ -847,7 +847,7 @@ function openInternalCreditModal(view, site, shift, rerender) {
   const draft = { creditType: 'payroll_deduction', debtor: '', authorizedBy: '', note: '' }
 
   const mountCr = () => {
-    const dlg = modal(`Cuenta por Cobrar / Consumo Interno · ${site.name}`, `
+    const dlg = modal(`Cuentas por cobrar · ${site.name}`, `
       <form id="credit-form" class="stack">
         <div class="notice info small">
           <strong>Control interno (no descuadra la barra):</strong> descuenta los productos del inventario y crea <strong>Cuentas por Cobrar inmutables</strong> con hora y responsable para que Contabilidad las descuente en nómina o las cobre.
@@ -2148,7 +2148,7 @@ export function renderBoardView(ctx) {
               <div class="novelty-bar">
                 <button type="button" class="novelty-btn" id="btn-quick-entrada"><span>Entrada</span></button>
                 <button type="button" class="novelty-btn" id="btn-quick-salida"><span>Salida</span></button>
-                <button type="button" class="novelty-btn" id="btn-quick-credit"><span>Consumo / Cartera</span></button>
+                <button type="button" class="novelty-btn" id="btn-quick-credit"><span>Cuentas por cobrar</span></button>
                 ${site.id === 'el-centro' ? `<button type="button" class="novelty-btn" data-quick-move="buy"><span>Recompra</span></button>` : ''}
                 <button type="button" class="novelty-btn" data-quick-move="gift"><span>Cortesía</span></button>
                 <button type="button" class="novelty-btn" data-quick-move="damage"><span>Daño</span></button>
@@ -3015,7 +3015,7 @@ function openCashDetailCapsule(view, shift, kind) {
       </div>`)
   } else if (kind === 'receivables') {
     const list = c.receivables || []
-    modal(`Cuentas por Cobrar y Consumo Interno · ${siteLabel}`, `
+    modal(`Cuentas por cobrar · ${siteLabel}`, `
       <div class="stack">
         ${list.length ? list.map(item => `
           <div class="detail-capsule">
@@ -4172,7 +4172,7 @@ export function renderBarMovementsView(ctx) {
           id: r.id,
           at: r.at || '',
           group: 'credit',
-          label: 'Consumo / Cartera',
+          label: 'Cuentas por cobrar',
           cls: 'warn',
           sign: '',
           prod,
@@ -4206,7 +4206,7 @@ export function renderBarMovementsView(ctx) {
     { id: 'out',    label: `Salidas (${countGroup('out')} · ${fmt(udsGroup('out'))} uds)` },
     { id: 'gift',   label: `Cortesías (${countGroup('gift')} · ${fmt(udsGroup('gift'))} uds)` },
     { id: 'damage', label: `Daños (${countGroup('damage')} · ${fmt(udsGroup('damage'))} uds)` },
-    { id: 'credit', label: `Consumo / Cartera (${countGroup('credit')}${creditSum ? ' · ' + money(creditSum) : ''})` },
+    { id: 'credit', label: `Cuentas por cobrar (${countGroup('credit')}${creditSum ? ' · ' + money(creditSum) : ''})` },
     ...(showBuy ? [{ id: 'buy', label: `Recompras (${countGroup('buy')} · ${fmt(udsGroup('buy'))} uds)` }] : [])
   ]
 
@@ -4228,7 +4228,7 @@ export function renderBarMovementsView(ctx) {
         <div class="kpi"><span class="k-label">Salidas</span><strong class="k-val warn">−${fmt(udsGroup('out'))} uds</strong><span class="k-sub">${countGroup('out')} envío(s)</span></div>
         <div class="kpi"><span class="k-label">Cortesías</span><strong class="k-val info">−${fmt(udsGroup('gift'))} uds</strong><span class="k-sub">${countGroup('gift')} registro(s)</span></div>
         <div class="kpi"><span class="k-label">Daños</span><strong class="k-val bad">−${fmt(udsGroup('damage'))} uds</strong><span class="k-sub">${countGroup('damage')} reporte(s)</span></div>
-        <div class="kpi"><span class="k-label">Consumo / Cartera</span><strong class="k-val">${money(creditSum)}</strong><span class="k-sub">${countGroup('credit')} registro(s)</span></div>
+        <div class="kpi"><span class="k-label">Cuentas por cobrar</span><strong class="k-val">${money(creditSum)}</strong><span class="k-sub">${countGroup('credit')} registro(s)</span></div>
       </div>
 
       <div class="panel stack" style="gap:12px">
