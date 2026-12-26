@@ -292,7 +292,7 @@ nav.main-nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 main.shell { padding-block: 22px 44px; }
 
 /* Venues 4-column board (exact Grupo Vueltabajero visual system) */
-.venues { display: grid; grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr)); gap: var(--gap); }
+.venues { display: grid; grid-template-columns: repeat(auto-fit, minmax(255px, 1fr)); gap: var(--gap); }
 .venue {
   display: flex;
   flex-flow: column;

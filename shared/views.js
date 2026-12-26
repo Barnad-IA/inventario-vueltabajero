@@ -85,8 +85,9 @@ const REMIT_LABEL = rem => {
 }
 
 function productVisual(prod, catIdx, fallbackCat = null) {
-  const img = prod?.image || (fallbackCat ? CATEGORY_HERO_IMAGE[fallbackCat] : null)
-  if (img) {
+  const rawImg = prod?.image || (fallbackCat ? CATEGORY_HERO_IMAGE[fallbackCat] : null)
+  if (rawImg) {
+    const img = String(rawImg).replace(/\.png$/i, '.webp')
     return `<img class="prod-thumb" src="../assets/productos/${esc(img)}" alt="${esc(prod?.name || fallbackCat || '')}" loading="lazy">`
   }
   return bottleSvg(catIdx)
@@ -2413,7 +2414,7 @@ export function renderSheetView(ctx) {
 
       <div class="between">
         <div>
-          ${isAdmin ? `<button type="button" class="btn sm ghost" id="btn-audit-back" style="margin-bottom:8px">← Volver a las 4 sedes</button>` : ''}
+          ${isAdmin ? `<button type="button" class="btn sm ghost" id="btn-audit-back" style="margin-bottom:8px">← Volver a las barras</button>` : ''}
           <h1>${isAdmin ? `Revisión de Cierre · ${esc(view.sites.find(x => x.id === uiState.location)?.name || '')}` : 'Hoja de Cierre'}</h1>
           <p class="muted small">
             ${isAdmin

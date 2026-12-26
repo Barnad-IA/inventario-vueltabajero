@@ -100,7 +100,7 @@ export function renderPatiecitoMeserosView(ctx) {
             const on = st.selectedProductIds.includes(p.id)
             return `
               <button type="button" class="pm-pick ${on ? 'selected' : ''}" data-pm-toggle-prod="${esc(p.id)}">
-                ${p.image ? `<img src="../assets/productos/${esc(p.image)}" alt="">` : ''}
+                ${p.image ? `<img src="../assets/productos/${esc(String(p.image).replace(/\.png$/i, '.webp'))}" alt="">` : ''}
                 <div style="min-width:0">
                   <strong>${esc(p.name)}</strong>
                   <div class="small muted">${fmtMoney(unitPriceForPatiecito(p))}</div>
@@ -202,7 +202,7 @@ export function renderPatiecitoMeserosView(ctx) {
                       return `<tr>
                         <td>
                           <div class="verify-item-head" style="gap:8px">
-                            ${p.image ? `<img class="prod-thumb" style="width:22px;height:30px" src="../assets/productos/${esc(p.image)}" alt="">` : ''}
+                            ${p.image ? `<img class="prod-thumb" style="width:22px;height:30px" src="../assets/productos/${esc(String(p.image).replace(/\.png$/i, '.webp'))}" alt="">` : ''}
                             <div><strong style="font-size:.82rem">${esc(p.name)}</strong><div class="small muted">${fmtMoney(uPrice)}</div></div>
                           </div>
                         </td>

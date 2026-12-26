@@ -34,13 +34,23 @@ export const ROLES = {
 export const SITES = [
   {
     id: 'las-delicias',
-    name: 'Las Delicias',
-    concept: 'Vueltabajero',
-    address: 'Transversal 54 #30-266 · 2.º piso',
+    name: 'Las Delicias 1',
+    concept: 'Vueltabajero · Barra 1',
+    address: 'Transversal 54 #30-266 · Barra 1',
     color: '#22C55E',
     gradient: 'linear-gradient(180deg, #0D2F1C 0%, #071910 100%)',
-    logo: '01_las_delicias_vueltabajero.png',
+    logo: '01_las_delicias_vueltabajero.webp',
     thresholdFactor: 1.5
+  },
+  {
+    id: 'las-delicias-2',
+    name: 'Las Delicias 2',
+    concept: 'Vueltabajero · Barra 2',
+    address: 'Transversal 54 #30-266 · Barra 2',
+    color: '#10B981',
+    gradient: 'linear-gradient(180deg, #0B3328 0%, #061A14 100%)',
+    logo: '01_las_delicias_vueltabajero.webp',
+    thresholdFactor: 1.3
   },
   {
     id: 'el-centro',
@@ -49,7 +59,7 @@ export const SITES = [
     address: 'Getsemaní · Calle de la Media Luna',
     color: '#34D399',
     gradient: 'linear-gradient(180deg, #0B2C26 0%, #061614 100%)',
-    logo: '02_el_centro_vueltabajero.png',
+    logo: '02_el_centro_vueltabajero.webp',
     thresholdFactor: 1.15
   },
   {
@@ -59,7 +69,7 @@ export const SITES = [
     address: 'Transversal 54 · Junto a Las Delicias',
     color: '#FF8A1F',
     gradient: 'linear-gradient(180deg, #331B0B 0%, #160C05 100%)',
-    logo: '03_mi_hermano_y_yo_blanco.png',
+    logo: '03_mi_hermano_y_yo_blanco.webp',
     thresholdFactor: 0.9
   },
   {
@@ -69,7 +79,7 @@ export const SITES = [
     address: 'Transversal 54 #30-266 · 1.er piso',
     color: '#E6157E',
     gradient: 'linear-gradient(180deg, #271038 0%, #10071A 100%)',
-    logo: '04_el_patiecito_retro.png',
+    logo: '04_el_patiecito_retro.webp',
     thresholdFactor: 0.75
   }
 ]
@@ -92,72 +102,72 @@ export function makeDemoReceiptImage(siteName, amount, ref) {
 export const CATEGORIES = ['Cervezas', 'Licores', 'Hidratación']
 
 export const CATEGORY_HERO_IMAGE = {
-  'Cervezas': '01_corona.png',
-  'Licores': '29_buchanans_750.png',
-  'Hidratación': '34_agua.png'
+  'Cervezas': '01_corona.webp',
+  'Licores': '29_buchanans_750.webp',
+  'Hidratación': '34_agua.webp'
 }
 
 // [id, name, subcat, category, price, cost, min, warn, box, image]
 const SEED_PRODUCTS = [
-  // CERVEZAS (6) — Águila y Club Colombia en cajas de 30; Corona y Stella en cajas de 24
-  ['vb-1',  'Águila Light',             'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 30, '02_aguila_light.png'],
-  ['vb-2',  'Águila Original',          'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 30, '03_aguila_original.png'],
-  ['vb-3',  'Club Colombia',            'Cervezas',    'Cervezas',    10000,  3200,  10, 24, 30, '04_club_colombia.png'],
-  ['vb-4',  'Corona 355 ml',            'Cervezas',    'Cervezas',    12000,  4500,  10, 24, 24, '01_corona.png'],
-  ['vb-5',  'Stella Artois',            'Cervezas',    'Cervezas',    15000,  5000,   6, 16, 24, '05_stella_artois.png'],
-  ['vb-44', 'Águila Light lata',        'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 24, '02_aguila_light.png'],
-  ['vb-45', 'Águila Original lata',     'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 24, '03_aguila_original.png'],
-  ['vb-6',  'Michelada',                'Cervezas',    'Cervezas',     5000,  2000,   6, 14, 12, '06_michelada.png'],
+  // CERVEZAS — Águila y Club Colombia en cajas de 30; Corona y Stella en cajas de 24
+  ['vb-1',  'Águila Light',             'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 30, '02_aguila_light.webp'],
+  ['vb-2',  'Águila Original',          'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 30, '03_aguila_original.webp'],
+  ['vb-3',  'Club Colombia',            'Cervezas',    'Cervezas',    10000,  3200,  10, 24, 30, '04_club_colombia.webp'],
+  ['vb-4',  'Corona 355 ml',            'Cervezas',    'Cervezas',    12000,  4500,  10, 24, 24, '01_corona.webp'],
+  ['vb-5',  'Stella Artois',            'Cervezas',    'Cervezas',    15000,  5000,   6, 16, 24, '05_stella_artois.webp'],
+  ['vb-44', 'Águila Light lata',        'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 24, '02_aguila_light.webp'],
+  ['vb-45', 'Águila Original lata',     'Cervezas',    'Cervezas',     7500,  2500,   6, 16, 24, '03_aguila_original.webp'],
+  ['vb-6',  'Michelada',                'Cervezas',    'Cervezas',     5000,  2000,   6, 14, 12, '06_michelada.webp'],
 
   // LICORES - RON (8)
-  ['vb-7',  'Viejo de Caldas',          'Ron',         'Licores',    220000, 52000,   2,  4, 12, '07_ron_viejo_de_caldas.png'],
-  ['vb-8',  'Medellín 5 Años',          'Ron',         'Licores',    220000, 45000,   2,  4, 12, '08_ron_medellin_5.png'],
-  ['vb-9',  'Medellín 8 Años',          'Ron',         'Licores',    260000, 62000,   1,  3, 12, '09_ron_medellin_8.png'],
-  ['vb-10', 'Medellín 12 Años',         'Ron',         'Licores',    300000, 88000,   1,  3, 12, '10_ron_medellin_12.png'],
-  ['vb-11', 'Medellín 19 Años',         'Ron',         'Licores',    600000,185000,   1,  2,  6, '11_ron_medellin_19.png'],
-  ['vb-12', 'Caldas 8 Años',            'Ron',         'Licores',    260000, 55000,   1,  3, 12, '12_ron_caldas_8.png'],
-  ['vb-13', 'Zacapa Ámbar',             'Ron',         'Licores',    260000, 95000,   1,  2,  6, '13_zacapa_ambar.png'],
-  ['vb-14', 'Zacapa 23 Años',           'Ron',         'Licores',    600000,195000,   1,  2,  6, '14_zacapa_23.png'],
+  ['vb-7',  'Viejo de Caldas',          'Ron',         'Licores',    220000, 52000,   2,  4, 12, '07_ron_viejo_de_caldas.webp'],
+  ['vb-8',  'Medellín 5 Años',          'Ron',         'Licores',    220000, 45000,   2,  4, 12, '08_ron_medellin_5.webp'],
+  ['vb-9',  'Medellín 8 Años',          'Ron',         'Licores',    260000, 62000,   1,  3, 12, '09_ron_medellin_8.webp'],
+  ['vb-10', 'Medellín 12 Años',         'Ron',         'Licores',    300000, 88000,   1,  3, 12, '10_ron_medellin_12.webp'],
+  ['vb-11', 'Medellín 19 Años',         'Ron',         'Licores',    600000,185000,   1,  2,  6, '11_ron_medellin_19.webp'],
+  ['vb-12', 'Caldas 8 Años',            'Ron',         'Licores',    260000, 55000,   1,  3, 12, '12_ron_caldas_8.webp'],
+  ['vb-13', 'Zacapa Ámbar',             'Ron',         'Licores',    260000, 95000,   1,  2,  6, '13_zacapa_ambar.webp'],
+  ['vb-14', 'Zacapa 23 Años',           'Ron',         'Licores',    600000,195000,   1,  2,  6, '14_zacapa_23.webp'],
 
   // LICORES - AGUARDIENTE (3)
-  ['vb-15', 'Antioqueño Azul',          'Aguardiente', 'Licores',    200000, 42000,   2,  5, 12, '15_aguardiente_antioqueno_azul.png'],
-  ['vb-16', 'Antioqueño Verde',         'Aguardiente', 'Licores',    200000, 42000,   2,  5, 12, '16_aguardiente_antioqueno_verde.png'],
-  ['vb-17', 'Amarillo de Manzanares',   'Aguardiente', 'Licores',    220000, 46000,   2,  5, 12, '17_aguardiente_amarillo_manzanares.png'],
+  ['vb-15', 'Antioqueño Azul',          'Aguardiente', 'Licores',    200000, 42000,   2,  5, 12, '15_aguardiente_antioqueno_azul.webp'],
+  ['vb-16', 'Antioqueño Verde',         'Aguardiente', 'Licores',    200000, 42000,   2,  5, 12, '16_aguardiente_antioqueno_verde.webp'],
+  ['vb-17', 'Amarillo de Manzanares',   'Aguardiente', 'Licores',    220000, 46000,   2,  5, 12, '17_aguardiente_amarillo_manzanares.webp'],
 
   // LICORES - TEQUILA (3)
-  ['vb-18', 'José Cuervo Tradicional',  'Tequila',     'Licores',    270000, 92000,   1,  3, 12, '18_tequila_jose_cuervo_tradicional.png'],
-  ['vb-19', 'Don Julio Reposado',       'Tequila',     'Licores',    650000,185000,   1,  2,  6, '19_tequila_don_julio_reposado.png'],
-  ['vb-43', 'Don Julio 70',             'Tequila',     'Licores',    750000,230000,   1,  2,  6, '43_tequila_don_julio_70.png'],
+  ['vb-18', 'José Cuervo Tradicional',  'Tequila',     'Licores',    270000, 92000,   1,  3, 12, '18_tequila_jose_cuervo_tradicional.webp'],
+  ['vb-19', 'Don Julio Reposado',       'Tequila',     'Licores',    650000,185000,   1,  2,  6, '19_tequila_don_julio_reposado.webp'],
+  ['vb-43', 'Don Julio 70',             'Tequila',     'Licores',    750000,230000,   1,  2,  6, '43_tequila_don_julio_70.webp'],
 
   // LICORES - VODKA (4)
-  ['vb-20', 'Smirnoff Ice',             'Cervezas',    'Cervezas',     20000,  5500,   4, 10, 24, '21_smirnoff_ice.png'],
-  ['vb-21', 'Vodka Lulo 700 ml',        'Vodka',       'Licores',    250000, 38000,   1,  3, 12, '22_vodka_lulo.png'],
-  ['vb-22', 'Smirnoff Tamarindo',       'Vodka',       'Licores',    250000, 38000,   1,  3, 12, '23_smirnoff_tamarindo.png'],
-  ['vb-23', 'Vodka Smirnoff',           'Vodka',       'Licores',    280000, 36000,   1,  3, 12, '20_vodka_smirnoff.png'],
+  ['vb-20', 'Smirnoff Ice',             'Cervezas',    'Cervezas',     20000,  5500,   4, 10, 24, '21_smirnoff_ice.webp'],
+  ['vb-21', 'Vodka Lulo 700 ml',        'Vodka',       'Licores',    250000, 38000,   1,  3, 12, '22_vodka_lulo.webp'],
+  ['vb-22', 'Smirnoff Tamarindo',       'Vodka',       'Licores',    250000, 38000,   1,  3, 12, '23_smirnoff_tamarindo.webp'],
+  ['vb-23', 'Vodka Smirnoff',           'Vodka',       'Licores',    280000, 36000,   1,  3, 12, '20_vodka_smirnoff.webp'],
 
   // LICORES - WHISKY (10)
-  ['vb-24', 'Black & White 700 ml',     'Whisky',      'Licores',    200000, 55000,   1,  3, 12, '24_whisky_black_and_white.png'],
-  ['vb-25', 'Buchanan’s Deluxe 375 ml', 'Whisky',      'Licores',    240000, 55000,   1,  3, 12, '25_buchanans_deluxe_375.png'],
-  ['vb-26', 'Sello Rojo 700 ml',        'Whisky',      'Licores',    240000, 56000,   1,  3, 12, '26_sello_rojo.png'],
-  ['vb-27', 'Sello Negro 700 ml',       'Whisky',      'Licores',    340000,120000,   1,  3, 12, '27_sello_negro.png'],
-  ['vb-28', 'Old Parr 750 ml',          'Whisky',      'Licores',    340000,110000,   1,  3, 12, '28_old_parr.png'],
-  ['vb-29', 'Buchanan’s 750 ml',        'Whisky',      'Licores',    340000,112000,   1,  3, 12, '29_buchanans_750.png'],
-  ['vb-30', 'Buchanan’s Master',        'Whisky',      'Licores',    380000,130000,   1,  3, 12, '30_buchanans_master.png'],
-  ['vb-31', 'Double Black',             'Whisky',      'Licores',    380000,150000,   1,  2,  6, '31_double_black.png'],
-  ['vb-32', 'Buchanan’s Two Souls',     'Whisky',      'Licores',    480000,185000,   1,  2,  6, '32_buchanans_two_souls.png'],
-  ['vb-33', 'Buchanan’s 18 Años',       'Whisky',      'Licores',    750000,320000,   1,  2,  6, '33_buchanans_18.png'],
+  ['vb-24', 'Black & White 700 ml',     'Whisky',      'Licores',    200000, 55000,   1,  3, 12, '24_whisky_black_and_white.webp'],
+  ['vb-25', 'Buchanan’s Deluxe 375 ml', 'Whisky',      'Licores',    240000, 55000,   1,  3, 12, '25_buchanans_deluxe_375.webp'],
+  ['vb-26', 'Sello Rojo 700 ml',        'Whisky',      'Licores',    240000, 56000,   1,  3, 12, '26_sello_rojo.webp'],
+  ['vb-27', 'Sello Negro 700 ml',       'Whisky',      'Licores',    340000,120000,   1,  3, 12, '27_sello_negro.webp'],
+  ['vb-28', 'Old Parr 750 ml',          'Whisky',      'Licores',    340000,110000,   1,  3, 12, '28_old_parr.webp'],
+  ['vb-29', 'Buchanan’s 750 ml',        'Whisky',      'Licores',    340000,112000,   1,  3, 12, '29_buchanans_750.webp'],
+  ['vb-30', 'Buchanan’s Master',        'Whisky',      'Licores',    380000,130000,   1,  3, 12, '30_buchanans_master.webp'],
+  ['vb-31', 'Double Black',             'Whisky',      'Licores',    380000,150000,   1,  2,  6, '31_double_black.webp'],
+  ['vb-32', 'Buchanan’s Two Souls',     'Whisky',      'Licores',    480000,185000,   1,  2,  6, '32_buchanans_two_souls.webp'],
+  ['vb-33', 'Buchanan’s 18 Años',       'Whisky',      'Licores',    750000,320000,   1,  2,  6, '33_buchanans_18.webp'],
 
-  // HIDRATACIÓN (9 — incluye Soda, Tónica, Ginger, Gatorade, Electrolit, Redbull, Crispeta)
-  ['vb-34', 'Agua',                     'Hidratación', 'Hidratación',  7000,  1500,  10, 24, 24, '34_agua.png'],
-  ['vb-46', 'Agua pequeña',             'Hidratación', 'Hidratación',  5000,  1200,  10, 24, 24, '34_agua.png'],
-  ['vb-35', 'Agua Tónica',              'Hidratación', 'Hidratación',  7000,  2500,   6, 14, 24, '35_agua_tonica.png'],
+  // HIDRATACIÓN (10)
+  ['vb-34', 'Agua',                     'Hidratación', 'Hidratación',  7000,  1500,  10, 24, 24, '34_agua.webp'],
+  ['vb-46', 'Agua pequeña',             'Hidratación', 'Hidratación',  5000,  1200,  10, 24, 24, '34_agua.webp'],
+  ['vb-35', 'Agua Tónica',              'Hidratación', 'Hidratación',  7000,  2500,   6, 14, 24, '35_agua_tonica.webp'],
   ['vb-36', 'Gaseosa',                  'Hidratación', 'Hidratación',  7000,  2500,   6, 14, 24, '42_gaseosa.webp'],
-  ['vb-37', 'Soda',                     'Hidratación', 'Hidratación',  7000,  2000,   8, 18, 24, '36_soda.png'],
-  ['vb-38', 'Ginger',                   'Hidratación', 'Hidratación',  7000,  3000,   6, 14, 24, '37_ginger.png'],
-  ['vb-39', 'Gatorade',                 'Hidratación', 'Hidratación', 10000,  3800,   6, 14, 12, '38_gatorade.png'],
-  ['vb-40', 'Electrolit / Hidratao',    'Hidratación', 'Hidratación', 15000,  7500,   4, 10, 12, '39_electrolit.png'],
-  ['vb-41', 'Redbull',                  'Hidratación', 'Hidratación', 20000,  6500,   6, 14, 24, '40_redbull.png'],
-  ['vb-42', 'Crispeta Familiar',        'Snacks',      'Hidratación', 15000,  3000,   4, 10, 12, '41_crispeta.png']
+  ['vb-37', 'Soda',                     'Hidratación', 'Hidratación',  7000,  2000,   8, 18, 24, '36_soda.webp'],
+  ['vb-38', 'Ginger',                   'Hidratación', 'Hidratación',  7000,  3000,   6, 14, 24, '37_ginger.webp'],
+  ['vb-39', 'Gatorade',                 'Hidratación', 'Hidratación', 10000,  3800,   6, 14, 12, '38_gatorade.webp'],
+  ['vb-40', 'Electrolit / Hidratao',    'Hidratación', 'Hidratación', 15000,  7500,   4, 10, 12, '39_electrolit.webp'],
+  ['vb-41', 'Redbull',                  'Hidratación', 'Hidratación', 20000,  6500,   6, 14, 24, '40_redbull.webp'],
+  ['vb-42', 'Crispeta Familiar',        'Snacks',      'Hidratación', 15000,  3000,   4, 10, 12, '41_crispeta.webp']
 ]
 
 function createSeedState() {
@@ -168,7 +178,8 @@ function createSeedState() {
     { id: 'u-jose', name: 'José', login: 'jose', role: 'admin', active: true, locations: [] },
     { id: 'u-dayana', name: 'Dayana Torres', login: 'dayana', role: 'owner', active: true, locations: [] },
     { id: 'u-david', name: 'David', login: 'david', role: 'accountant', active: true, locations: [] },
-    { id: 'u-maria', name: 'María', login: 'maria', role: 'bar', active: true, locations: ['las-delicias'] },
+    { id: 'u-maria', name: 'María (Delicias 1)', login: 'maria', role: 'bar', active: true, locations: ['las-delicias'] },
+    { id: 'u-delicias2', name: 'Barra Delicias 2', login: 'delicias2', role: 'bar', active: true, locations: ['las-delicias-2'] },
     { id: 'u-carlos', name: 'Carlos', login: 'carlos', role: 'bar', active: true, locations: ['el-centro'] },
     { id: 'u-andrea', name: 'Andrea', login: 'andrea', role: 'bar', active: true, locations: ['mi-hermano-y-yo'] },
     { id: 'u-luis', name: 'Hamilton Tardecilla', login: 'hamilton', role: 'bar', active: true, locations: ['el-patiecito'] }
@@ -196,6 +207,7 @@ function createSeedState() {
 
   const barUsers = {
     'las-delicias': 'u-maria',
+    'las-delicias-2': 'u-delicias2',
     'el-centro': 'u-carlos',
     'mi-hermano-y-yo': 'u-andrea',
     'el-patiecito': 'u-luis'
@@ -209,7 +221,7 @@ function createSeedState() {
         final: 0,
         price: p.price,
         cost: p.cost,
-        method: p.category === 'Cervezas' ? 'caps' : 'physical',
+        method: 'physical',
         at: nowIso()
       }
     }

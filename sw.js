@@ -2,7 +2,7 @@
    Service Worker — Inventario Grupo Vueltabajero (PWA + Offline + Push)
    ===================================================================== */
 
-const CACHE_NAME = 'vb-inv-v39'
+const CACHE_NAME = 'vb-inv-v40'
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -21,10 +21,10 @@ const CORE_ASSETS = [
   '/shared/notifications.js',
   '/assets/icons.svg',
   '/assets/montserrat.woff2',
-  '/assets/logos/01_las_delicias_vueltabajero.png',
-  '/assets/logos/02_el_centro_vueltabajero.png',
-  '/assets/logos/03_mi_hermano_y_yo_blanco.png',
-  '/assets/logos/04_el_patiecito_retro.png'
+  '/assets/logos/01_las_delicias_vueltabajero.webp',
+  '/assets/logos/02_el_centro_vueltabajero.webp',
+  '/assets/logos/03_mi_hermano_y_yo_blanco.webp',
+  '/assets/logos/04_el_patiecito_retro.webp'
 ]
 
 self.addEventListener('install', event => {
