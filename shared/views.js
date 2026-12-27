@@ -1851,21 +1851,15 @@ function openCloseBarSummaryModal(view, shift, rerender) {
    ===================================================================== */
 function openAddPayrollModal(view, shift, rerender) {
   formModal('Registrar pago de nómina en turno', `
-    <div class="notice info full small">Registra aquí pagos hechos al instante a meseros, DJ, seguridad o personal usando dinero de la barra. Si sale del efectivo de la barra, se suma automáticamente al soportado del cuadre.</div>
+    <div class="notice info full small">Registra aquí pagos hechos al instante a meseros, DJ, seguridad o personal usando efectivo de la barra. Se suma automáticamente al soportado del cuadre.</div>
     <label class="field">¿A quién se le pagó?
       <input name="beneficiary" placeholder="Ej: María (Mesera) / Carlos (DJ)" required>
-    </label>
-    <label class="field">Cargo / función (opcional)
-      <input name="role" placeholder="Opcional · Ej: Mesera / Seguridad / DJ">
     </label>
     <label class="field">Monto pagado (COP)
       <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 80000" required>
     </label>
-    <label class="field">¿De dónde salió el dinero?
-      <select name="method" required>
-        <option value="Efectivo caja barra">Efectivo de la barra (caja)</option>
-        <option value="Transferencia cuenta barra">Transferencia desde cuenta barra</option>
-      </select>
+    <label class="field full">Cargo / función (opcional)
+      <input name="role" placeholder="Opcional · Ej: Mesera / Seguridad / DJ">
     </label>
   `, data => {
     const parsed = parseStrictQty(data.amount)
@@ -1882,7 +1876,7 @@ function openAddPayrollModal(view, shift, rerender) {
         beneficiary,
         role: role || 'Personal turno',
         amount: parsed.value,
-        method: data.method || 'Efectivo caja barra',
+        method: 'Efectivo caja barra',
         paidBy: view.me.name,
         date: sh.date,
         time: timeShort(nowIso()),
