@@ -1606,19 +1606,16 @@ function openStartClosingModal(site, shift, onProceed) {
       <form id="wiz-form" class="stack">
         ${renderStepsBar(2)}
         <div class="notice info">
-          <strong>Paso 2 · Transferencias recibidas vs. Giro a Dayana:</strong> separa lo que pagaron los clientes a tu cuenta de lo que giraste a Dayana (si no hubo, puedes dejarlo vacío = \$0).
+          <strong>Paso 2 · Total transferido:</strong> digita el valor total de las transferencias enviadas en esta jornada (si no hubo, déjalo vacío = \$0).
         </div>
         <div class="grid2">
-          <label class="field">📲 Total Transferencias recibidas (COP)
-            <input name="transfersReceived" type="text" inputmode="numeric" value="${esc(draft.transfersReceived)}" placeholder="0">
+          <label class="field full">📲 Total transferido (COP)
+            <input name="transfersReceived" type="text" inputmode="numeric" value="${esc(draft.transfersReceived)}" placeholder="0" style="font-size:1.15rem;font-weight:800">
           </label>
-          <label class="field">💸 Monto girado a Dayana (COP)
-            <input name="remitAmount" type="text" inputmode="numeric" value="${esc(draft.remitAmount)}" placeholder="0">
-          </label>
-          <label class="field full">Referencia bancaria del giro (opcional)
+          <label class="field full">Referencia bancaria (opcional)
             <input name="remitRef" value="${esc(draft.remitRef)}" placeholder="Ej: NEQUI-001">
           </label>
-          <label class="field full">📸 Foto del comprobante de giro (recomendada · cámara o galería)${shift.cash?.remittance?.proofImage ? ' · ya cargada ✓' : ''}
+          <label class="field full">📸 Foto del comprobante de transferencia (recomendada · cámara o galería)${shift.cash?.remittance?.proofImage ? ' · ya cargada ✓' : ''}
             <input name="remitProof" type="file" accept="image/*">
           </label>
         </div>
@@ -1668,13 +1665,13 @@ function openStartClosingModal(site, shift, onProceed) {
         mountWiz()
       } else if (step === 2) {
         const pTr = parseStrictQty(fd.get('transfersReceived'))
-        const pRem = parseStrictQty(fd.get('remitAmount'))
-        if (!pTr.ok || !pRem.ok) return toast('Ingresa montos válidos (enteros positivos o 0, sin negativos ni letras).', true)
+        if (!pTr.ok) return toast('Ingresa un monto válido (entero positivo o 0, sin negativos ni letras).', true)
+        const pRem = pTr
         draft.transfersReceived = String(pTr.value)
         draft.remitAmount = String(pRem.value)
         draft.remitRef = String(fd.get('remitRef') || '').trim()
         const file = form.remitProof?.files?.[0]
-        if ((pTr.value > 0 || pRem.value > 0) && !file && !shift.cash?.remittance?.proofImage) {
+        if (pTr.value > 0 && !file && !shift.cash?.remittance?.proofImage) {
           if (!confirm('No adjuntaste foto del comprobante de transferencia. ¿Continuar sin foto por ahora?')) return
         }
         let proofUrl = null
