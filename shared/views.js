@@ -465,9 +465,13 @@ function renderPendingDeliveriesBanner(view) {
     const allMarked = markedCount === del.items.length
     return `
       <section class="panel verify-card stack">
-        <div>
-          <span class="tag warn">Inventario inicial por verificar (${markedCount}/${del.items.length})</span>
-          <h2 style="margin-top:6px">Tienes una entrega nueva de José</h2>
+        <div class="between" style="flex-wrap:wrap;gap:10px">
+          <div>
+            <span class="tag warn">Inventario inicial por verificar (${markedCount}/${del.items.length})</span>
+            <h2 style="margin-top:6px">Tienes una entrega nueva de José</h2>
+          </div>
+          ${!allMarked ? `<button type="button" class="btn sm ok-btn" data-del-check-all="${esc(del.id)}">${icon('check', 15)} Todo coincide (marcar todos)</button>` : ''}
+        </div>
           <p class="small muted">${esc(del.note)} · Enviado ${timeShort(del.sentAt)}</p>
         </div>
 
@@ -548,23 +552,14 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
     }
     if (k === 'gift') {
       return `
-        <label class="field">¿Quién autoriza?
-          <input name="giftAuthBy" id="gift-auth-input" placeholder="Ej: Dayana Torres / José" required>
-        </label>
-        <label class="field">¿Quién retira?
-          <input name="giftPickedBy" id="gift-picked-input" placeholder="Ej: Nombre de quien la recoge" required>
-        </label>
-        <div class="full" style="display:flex;justify-content:flex-end;margin-top:-6px">
-          <button type="button" class="btn sm ghost" id="btn-same-person" style="min-height:30px;font-size:.76rem">↺ Misma persona (copiar nombre)</button>
-        </div>`
+        <label class="field full">¿Para quién / quién autorizó? (opcional)
+          <input name="giftAuthBy" id="gift-auth-input" placeholder="Ej: Dayana Torres / Mesa VIP / Premio karaoke">
+        </label>`
     }
     if (k === 'in') {
       return `
-        <label class="field">¿Quién entregó la mercancía?
-          <input name="deliveredBy" placeholder="Ej: José / Bodeguero / Proveedor" required>
-        </label>
-        <label class="field">¿Quién autorizó?
-          <input name="authorizedBy" placeholder="Ej: José / Dayana Torres" required>
+        <label class="field full">¿Quién entregó / nota? (opcional)
+          <input name="deliveredBy" placeholder="Opcional · Ej: José / Bodega / Dayana">
         </label>`
     }
     return ''
@@ -681,18 +676,12 @@ function openQuickMoveModal(view, locationId, shiftId, presetKind, rerender, loc
       let authorizedBy = null
       let pickedUpBy = null
       if (kind === 'in') {
-        deliveredBy = String(fd.get('deliveredBy') || '').trim()
-        authorizedBy = String(fd.get('authorizedBy') || '').trim()
-        if (!deliveredBy || !authorizedBy) {
-          return toast('Debes indicar quién entregó y quién autorizó la mercancía.', true)
-        }
+        deliveredBy = String(fd.get('deliveredBy') || '').trim() || 'Bodega'
+        authorizedBy = String(fd.get('authorizedBy') || '').trim() || null
       }
       if (kind === 'gift') {
-        authorizedBy = String(fd.get('giftAuthBy') || '').trim()
-        pickedUpBy = String(fd.get('giftPickedBy') || '').trim()
-        if (!authorizedBy || !pickedUpBy) {
-          return toast('Debes indicar quién autoriza y quién retira la cortesía.', true)
-        }
+        authorizedBy = String(fd.get('giftAuthBy') || '').trim() || 'En turno'
+        pickedUpBy = String(fd.get('giftPickedBy') || '').trim() || null
       }
       const rawReason = String(fd.get('reason') || '').trim()
 
@@ -880,8 +869,8 @@ function openInternalCreditModal(view, site, shift, rerender) {
           <label class="field">Nombre del responsable
             <input name="debtor" id="cr-debtor" value="${esc(draft.debtor)}" placeholder="Ej: David (Contador) / José / Mesa 4" required>
           </label>
-          <label class="field">¿Quién autoriza?
-            <input name="authorizedBy" id="cr-auth" value="${esc(draft.authorizedBy)}" placeholder="Ej: Dayana Torres / Autoconsumo nómina" required>
+          <label class="field">¿Quién autoriza? (opcional)
+            <input name="authorizedBy" id="cr-auth" value="${esc(draft.authorizedBy)}" placeholder="Opcional · Ej: Dayana Torres">
           </label>
           <label class="field">Observación (opcional)
             <input name="note" id="cr-note" value="${esc(draft.note)}" placeholder="Opcional · Ej: Consumo en turno">
@@ -941,9 +930,9 @@ function openInternalCreditModal(view, site, shift, rerender) {
       }
       const items = [...merged.entries()].map(([prodId, qty]) => ({ prodId, qty, prod: activeProds.find(p => p.id === prodId) }))
       const debtor = draft.debtor.trim()
-      const authorizedBy = draft.authorizedBy.trim()
+      const authorizedBy = draft.authorizedBy.trim() || 'En turno'
       const extraNote = draft.note.trim()
-      if (!debtor || !authorizedBy) return toast('Debes indicar el responsable y quién autoriza.', true)
+      if (!debtor) return toast('Debes indicar a nombre de quién queda la cuenta por cobrar.', true)
 
       let stockErr = ''
       let totalAmt = 0
@@ -1084,7 +1073,7 @@ function openSendTransferModal(view, rerender) {
         <label class="field">Motivo (opcional)<input id="tr-reason-in" value="${esc(reasonDraft)}" placeholder="Opcional · Ej: Apoyo en servicio"></label>
         <div class="form-actions row">
           <button type="button" class="btn ghost" data-cancel-vtr>Cancelar</button>
-          <button type="submit" class="btn primary">Revisar envío (${rows.length}) →</button>
+          <button type="submit" class="btn primary">${icon('check', 16)} Enviar salida (${rows.length})</button>
         </div>
       </form>`, true)
 
@@ -1125,87 +1114,59 @@ function openSendTransferModal(view, rerender) {
       const reason = reasonDraft.trim() || 'Traslado entre barras'
       const totalUds = items.reduce((a, x) => a + x.qty, 0)
 
-      // Paso 2: confirmación explícita con TODOS los productos
-      const conf = modal('Confirmar salida de mercancía', `
-        <div class="stack">
-          <div class="notice warn">
-            <strong>¿Confirmas que vas a enviar ${items.length} producto(s) (${fmt(totalUds)} uds)?</strong><br>
-            Desde <strong style="color:${mySite.color || '#fff'}">${esc(mySite.name)}</strong> hacia <strong style="color:${destObj?.color || '#fff'}">${esc(destObj?.name || chosenDest)}</strong>.
-          </div>
-          <div class="stack" style="gap:8px;max-height:280px;overflow-y:auto">
-            ${items.map(it => `
-              <div class="verify-row">
-                <div class="verify-item-head">
-                  ${productVisual(it.prod, view.categories.indexOf(it.prod?.category || 'Cervezas'))}
-                  <div>
-                    <strong>${esc(it.prod?.name || it.prodId)}</strong>
-                    <div class="small muted">Cantidad: <strong style="color:#fff">${fmt(it.qty)} uds</strong></div>
-                  </div>
-                </div>
-              </div>`).join('')}
-          </div>
-          <div class="small muted">Motivo: <strong>${esc(reason)}</strong></div>
-          <div class="form-actions row">
-            <button type="button" class="btn ghost" id="btn-tr-back">← Volver</button>
-            <button type="button" class="btn primary" id="btn-tr-go">${icon('check', 16)} Sí, confirmar envío</button>
-          </div>
-        </div>`, items.length > 1)
-      conf.querySelector('#btn-tr-back').onclick = () => mountSend()
-      conf.querySelector('#btn-tr-go').onclick = () => {
-        let stockErr = ''
-        mutate((raw, { uid, nowIso }) => {
-          // N02: re-validar stock en vivo de TODOS los productos antes de registrar cualquiera
-          for (const it of items) {
-            const liveAvail = getLiveBarQty(raw, mySiteId, it.prodId)
-            if (it.qty > liveAvail) {
-              stockErr = `Stock actualizado: solo tienes ${fmt(liveAvail)} uds disponibles de ${it.prod?.name || it.prodId}. No puedes enviar ${fmt(it.qty)} uds.`
-              return
-            }
+      let stockErr = ''
+      mutate((raw, { uid, nowIso }) => {
+        // N02: re-validar stock en vivo de TODOS los productos antes de registrar cualquiera
+        for (const it of items) {
+          const liveAvail = getLiveBarQty(raw, mySiteId, it.prodId)
+          if (it.qty > liveAvail) {
+            stockErr = `Stock actualizado: solo tienes ${fmt(liveAvail)} uds disponibles de ${it.prod?.name || it.prodId}. No puedes enviar ${fmt(it.qty)} uds.`
+            return
           }
-          const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
-          const ts = nowIso()
-          for (const it of items) {
-            const trId = uid('tr')
-            raw.transfers.unshift({
-              id: trId,
+        }
+        const originShift = raw.shifts.find(sh => sh.location === mySiteId && sh.status === 'open')
+        const ts = nowIso()
+        for (const it of items) {
+          const trId = uid('tr')
+          raw.transfers.unshift({
+            id: trId,
+            product: it.prodId,
+            qty: it.qty,
+            from: mySiteId,
+            to: chosenDest,
+            status: 'transit',
+            reason,
+            sentBy: view.me.id,
+            sentAt: ts,
+            receivedBy: null,
+            receivedAt: null
+          })
+          if (originShift) {
+            raw.moves.unshift({
+              id: uid('mv'),
+              location: mySiteId,
               product: it.prodId,
+              shift: originShift.id,
+              kind: 'transferOut',
               qty: it.qty,
-              from: mySiteId,
-              to: chosenDest,
-              status: 'transit',
-              reason,
-              sentBy: view.me.id,
-              sentAt: ts,
-              receivedBy: null,
-              receivedAt: null
+              at: ts,
+              user: view.me.id,
+              reason: `Traslado enviado a ${chosenDest} (${trId})`
             })
-            if (originShift) {
-              raw.moves.unshift({
-                id: uid('mv'),
-                location: mySiteId,
-                product: it.prodId,
-                shift: originShift.id,
-                kind: 'transferOut',
-                qty: it.qty,
-                at: ts,
-                user: view.me.id,
-                reason: `Traslado enviado a ${chosenDest} (${trId})`
-              })
-              if (originShift.lines[it.prodId]?.final != null) {
-                originShift.lines[it.prodId].final = Math.max(0, originShift.lines[it.prodId].final - it.qty)
-              }
-            }
-            if (raw.stock[mySiteId]?.[it.prodId]) {
-              raw.stock[mySiteId][it.prodId].qty = Math.max(0, raw.stock[mySiteId][it.prodId].qty - it.qty)
-              raw.stock[mySiteId][it.prodId].at = ts
+            if (originShift.lines[it.prodId]?.final != null) {
+              originShift.lines[it.prodId].final = Math.max(0, originShift.lines[it.prodId].final - it.qty)
             }
           }
-        })
-        conf.close()
-        if (stockErr) return toast(stockErr, true)
-        toast(`Salida enviada (${items.length} prod. · ${fmt(totalUds)} uds) hacia ${destObj?.name || chosenDest}.`)
-        rerender()
-      }
+          if (raw.stock[mySiteId]?.[it.prodId]) {
+            raw.stock[mySiteId][it.prodId].qty = Math.max(0, raw.stock[mySiteId][it.prodId].qty - it.qty)
+            raw.stock[mySiteId][it.prodId].at = ts
+          }
+        }
+      })
+      if (stockErr) return toast(stockErr, true)
+      dlg.close()
+      toast(`Salida enviada (${items.length} prod. · ${fmt(totalUds)} uds) hacia ${destObj?.name || chosenDest}.`)
+      rerender()
     }
   }
   mountSend()
@@ -1657,7 +1618,7 @@ function openStartClosingModal(site, shift, onProceed) {
           <label class="field full">Referencia bancaria del giro (opcional)
             <input name="remitRef" value="${esc(draft.remitRef)}" placeholder="Ej: NEQUI-001">
           </label>
-          <label class="field full">📸 Foto obligatoria del comprobante de giro (cámara o galería)${shift.cash?.remittance?.proofImage ? ' · ya cargada ✓' : ''}
+          <label class="field full">📸 Foto del comprobante de giro (recomendada · cámara o galería)${shift.cash?.remittance?.proofImage ? ' · ya cargada ✓' : ''}
             <input name="remitProof" type="file" accept="image/*">
           </label>
         </div>
@@ -1675,7 +1636,7 @@ function openStartClosingModal(site, shift, onProceed) {
           <label class="field full">💳 Total Datáfono (COP)
             <input name="voucher" type="text" inputmode="numeric" value="${esc(draft.voucher)}" placeholder="0" style="font-size:1.15rem;font-weight:800">
           </label>
-          <label class="field full">📸 Foto obligatoria del cierre / tirilla del datáfono (cámara o galería)${shift.cash?.voucherProofImage ? ' · ya cargada ✓' : ''}
+          <label class="field full">📸 Foto del cierre / tirilla del datáfono (recomendada · cámara o galería)${shift.cash?.voucherProofImage ? ' · ya cargada ✓' : ''}
             <input name="voucherProof" type="file" accept="image/*">
           </label>
         </div>
@@ -1714,7 +1675,7 @@ function openStartClosingModal(site, shift, onProceed) {
         draft.remitRef = String(fd.get('remitRef') || '').trim()
         const file = form.remitProof?.files?.[0]
         if ((pTr.value > 0 || pRem.value > 0) && !file && !shift.cash?.remittance?.proofImage) {
-          return toast('Debes subir la foto obligatoria del comprobante de transferencia (cámara o galería).', true)
+          if (!confirm('No adjuntaste foto del comprobante de transferencia. ¿Continuar sin foto por ahora?')) return
         }
         let proofUrl = null
         if (file) {
@@ -1799,7 +1760,7 @@ function openStartClosingModal(site, shift, onProceed) {
         draft.voucher = String(pVouch.value)
         const file = form.voucherProof?.files?.[0]
         if (pVouch.value > 0 && !file && !shift.cash?.voucherProofImage) {
-          return toast('Debes tomar o adjuntar la foto obligatoria del cierre / tirilla del datáfono.', true)
+          if (!confirm('No adjuntaste foto de la tirilla del datáfono. ¿Continuar sin foto por ahora?')) return
         }
         let vProofUrl = null
         if (file) {
@@ -1844,13 +1805,13 @@ function openCloseBarSummaryModal(view, shift, rerender) {
   const missingWizard = !shift.cash?.closureRegistered
   const missingTransferProof = (sm.transfersTotal > 0 || (sm.remittance?.amount || 0) > 0) && !shift.cash?.remittance?.proofImage
   const missingVoucherProof = sm.voucher > 0 && !shift.cash?.voucherProofImage
-  const hasBlockers = negRows.length > 0 || emptyRows.length > 0 || pendingIn.length > 0 || totalInvActivity === 0 || missingWizard || missingTransferProof || missingVoucherProof
+  const hasBlockers = negRows.length > 0 || emptyRows.length > 0 || pendingIn.length > 0 || totalInvActivity === 0 || missingWizard
   const dlg = modal(`Confirmar cierre de barra · ${site?.name || shift.location}`, `
     <div class="stack">
       ${totalInvActivity === 0 ? `<div class="notice bad"><strong>Sin movimientos para cerrar:</strong> Esta barra no tiene inventario inicial ni movimientos registrados todavía.</div>` : ''}
-      ${missingWizard ? `<div class="notice bad"><strong>Completa primero el Cierre Guiado:</strong> Pulsa <strong>Hacer cierre</strong> en <em>Mi Barra</em> para registrar Efectivo, Transferencias (con foto), Datáfono (con foto) y conteo de productos antes de cerrar definitivamente.</div>` : ''}
-      ${missingTransferProof ? `<div class="notice bad"><strong>Falta foto de Transferencias:</strong> Registraste ${money(Math.max(sm.transfersTotal, sm.remittance?.amount || 0))} en transferencias pero falta adjuntar la foto del comprobante.</div>` : ''}
-      ${missingVoucherProof ? `<div class="notice bad"><strong>Falta foto del Datáfono:</strong> Registraste ${money(sm.voucher)} en datáfono pero falta adjuntar la foto de la tirilla de cierre.</div>` : ''}
+      ${missingWizard ? `<div class="notice bad"><strong>Completa primero el Cierre Guiado:</strong> Pulsa <strong>Hacer cierre</strong> en <em>Mi Barra</em> para registrar Efectivo, Transferencias, Datáfono y conteo de productos antes de cerrar definitivamente.</div>` : ''}
+      ${missingTransferProof ? `<div class="notice warn"><strong>Sin foto de Transferencias:</strong> Registraste ${money(Math.max(sm.transfersTotal, sm.remittance?.amount || 0))} sin adjuntar comprobante (puedes cerrar igual en modo adopción).</div>` : ''}
+      ${missingVoucherProof ? `<div class="notice warn"><strong>Sin foto de Datáfono:</strong> Registraste ${money(sm.voucher)} sin foto de tirilla (puedes cerrar igual en modo adopción).</div>` : ''}
       ${emptyRows.length ? `<div class="notice bad"><strong>Productos sin contar (${emptyRows.length}):</strong> ${emptyRows.map(r => esc(r.name)).slice(0, 4).join(', ')}. Anota el conteo final (o 0 si se acabó) en <strong>Hoja de Cierre</strong>.</div>` : ''}
       ${negRows.length ? `<div class="notice bad"><strong>No puedes cerrar todavía:</strong> Hay ${negRows.length} producto(s) con conteo final mayor al disponible (${negRows.map(r => esc(r.name)).slice(0, 3).join(', ')}). Corrige el conteo en <strong>Hoja de Cierre</strong>.</div>` : ''}
       ${pendingIn.length ? `<div class="notice bad"><strong>Traslados sin recibir:</strong> Tienes ${pendingIn.length} traslado(s) en camino hacia tu barra. Confirma que llegaron antes de cerrar para que no salga descuadre.</div>` : ''}
@@ -1900,8 +1861,8 @@ function openAddPayrollModal(view, shift, rerender) {
     <label class="field">¿A quién se le pagó?
       <input name="beneficiary" placeholder="Ej: María (Mesera) / Carlos (DJ)" required>
     </label>
-    <label class="field">Cargo / función
-      <input name="role" placeholder="Ej: Mesera / Seguridad / DJ" required>
+    <label class="field">Cargo / función (opcional)
+      <input name="role" placeholder="Opcional · Ej: Mesera / Seguridad / DJ">
     </label>
     <label class="field">Monto pagado (COP)
       <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 80000" required>
@@ -1948,8 +1909,8 @@ function openAddReservationModal(view, shift, rerender) {
     <label class="field">Valor del abono (COP)
       <input name="amount" type="text" inputmode="numeric" placeholder="Ej: 200000" required>
     </label>
-    <label class="field">¿Quién confirmó / recibió el abono?
-      <input name="authorizedBy" placeholder="Ej: Dayana Torres / Administración" required>
+    <label class="field">¿Quién confirmó / recibió? (opcional)
+      <input name="authorizedBy" placeholder="Opcional · Ej: Dayana Torres">
     </label>
     <label class="field">Detalle / productos (opcional)
       <input name="note" placeholder="Ej: Abono botella Old Parr + cervezas">
@@ -1958,8 +1919,8 @@ function openAddReservationModal(view, shift, rerender) {
     const parsed = parseStrictQty(data.amount)
     if (!parsed.ok || parsed.value < 1000) throw new Error('Ingresa un monto válido (entero positivo, mínimo $1.000).')
     const client = String(data.client || '').trim()
-    const authorizedBy = String(data.authorizedBy || '').trim()
-    if (!client || !authorizedBy) throw new Error('Indica el cliente/mesa y quién confirmó el abono.')
+    const authorizedBy = String(data.authorizedBy || '').trim() || 'Administración'
+    if (!client) throw new Error('Indica el cliente o mesa de la reserva.')
     mutate((raw, { uid, nowIso }) => {
       const sh = raw.shifts.find(x => x.id === shift.id)
       if (!sh) return
@@ -1998,8 +1959,8 @@ function openAddExpenseModal(view, shift, rerender) {
             <option value="Transferencia cuenta barra">Transferencia desde cuenta barra</option>
           </select>
         </label>
-        <label class="field">¿Quién autorizó?
-          <input name="authorizedBy" placeholder="Ej: Dayana Torres / José / Jefe barra" required>
+        <label class="field">¿Quién autorizó? (opcional)
+          <input name="authorizedBy" placeholder="Opcional · Ej: Dayana Torres / José">
         </label>
         <label class="field full">📸 Foto de recibo / factura (opcional · cámara o galería)
           <input name="proof" type="file" accept="image/*">
@@ -2018,8 +1979,8 @@ function openAddExpenseModal(view, shift, rerender) {
     const parsed = parseStrictQty(fd.get('amount'))
     if (!parsed.ok || parsed.value < 500) return toast('Ingresa un valor válido (entero positivo, mínimo $500).', true)
     const concept = String(fd.get('concept') || '').trim()
-    const authorizedBy = String(fd.get('authorizedBy') || '').trim()
-    if (!concept || !authorizedBy) return toast('Indica qué se compró y quién autorizó.', true)
+    const authorizedBy = String(fd.get('authorizedBy') || '').trim() || 'En turno'
+    if (!concept) return toast('Indica qué se compró o pagó.', true)
     const file = form.proof?.files?.[0]
     let proofUrl = null
     if (file) {
@@ -2416,6 +2377,26 @@ export function bindBoardEvents(ctx) {
       btn.onclick = () => cancelOutgoingTransfer(view, btn.dataset.cancelOutgoing, rerender)
     })
   }
+
+  // Botón rápido "✓ Todo coincide (marcar todos)" en entrega inicial de José
+  document.querySelectorAll('[data-del-check-all]').forEach(btn => {
+    btn.onclick = () => {
+      const delId = btn.dataset.delCheckAll
+      mutate(raw => {
+        const del = raw.deliveries.find(d => d.id === delId)
+        if (!del) return
+        for (const it of del.items) {
+          if (it.check !== 'diff') {
+            it.check = 'ok'
+            it.qtyReceived = it.qtySent
+            it.note = ''
+          }
+        }
+      })
+      toast('Todos los productos marcados con ✓ · ya puedes confirmar recepción')
+      rerender()
+    }
+  })
 
   // Verificación ✓ / ✕ en Mi Barra
   document.querySelectorAll('[data-del-check]').forEach(btn => {
