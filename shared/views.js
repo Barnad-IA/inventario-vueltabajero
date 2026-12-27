@@ -2558,6 +2558,16 @@ export function renderSheetView(ctx) {
   const editable = isBar && shift?.status === 'open'
   const transitHere = isBar ? view.transfers.filter(t => t.status === 'transit' && t.to === uiState.location) : []
   const audits = shift?.audits || {}
+  const activeSheetRows = (s?.sheet || [])
+    .filter(r => r.initial > 0 || r.in > 0 || r.buy > 0 || r.transferIn > 0 || r.transferOut > 0 || r.damage > 0 || r.gift > 0 || r.total > 0 || (r.final ?? 0) > 0)
+    .sort((a, b) => {
+      const catOrd = c => c === 'Cervezas' ? 1 : c === 'Licores' ? 2 : 3
+      if (catOrd(a.category) !== catOrd(b.category)) return catOrd(a.category) - catOrd(b.category)
+      return a.name.localeCompare(b.name, 'es')
+    })
+  const sheetMode = editable ? (uiState.sheetMode || 'fast') : 'list'
+  const fastIdx = Math.max(0, Math.min(activeSheetRows.length - 1, Number(uiState.fastIdx || 0)))
+  const fastRow = activeSheetRows[fastIdx] || null
 
   return `
     <div class="stack">
@@ -2602,7 +2612,7 @@ export function renderSheetView(ctx) {
               </tr>
             </thead>
             <tbody>
-              ${s.sheet.map(r => {
+              ${activeSheetRows.map(r => {
                 const au = audits[r.product]
                 return `<tr>
                   <td>
@@ -2627,14 +2637,56 @@ export function renderSheetView(ctx) {
             </tbody>
           </table>
         </div>
-      ` : (s.sheet.reduce((a, r) => a + (r.initial || 0) + (r.total || 0) + (r.final || 0), 0) === 0 ? `
+      ` : (activeSheetRows.length === 0 ? `
         <div class="notice warn">
           <strong>Aún no hay inventario ni movimientos para cerrar:</strong> esta barra está en 0. Cuando recibas inventario inicial o registres una entrada podrás llenar la Hoja de Cierre.
         </div>
+      ` : (sheetMode === 'fast' && fastRow ? `
+        <div class="panel stack" style="max-width:560px;margin:0 auto;gap:16px">
+          <div class="between" style="flex-wrap:wrap;gap:8px">
+            <span class="tag info">⚡ Conteo rápido · ${fastIdx + 1} de ${activeSheetRows.length}</span>
+            <button type="button" class="btn sm ghost" id="btn-sheet-mode">📋 Ver lista completa (${activeSheetRows.length})</button>
+          </div>
+          <span class="track" style="height:6px"><span style="width:${Math.round(((fastIdx + 1) / activeSheetRows.length) * 100)}%"></span></span>
+
+          <div class="stack" style="align-items:center;text-align:center;gap:10px;padding:8px 0">
+            <div style="width:96px;height:96px;display:flex;align-items:center;justify-content:center">
+              ${fastRow.image
+                ? `<img src="../assets/productos/${esc(String(fastRow.image).replace(/\.png$/i, '.webp'))}" alt="${esc(fastRow.name)}" style="max-width:96px;max-height:96px;object-fit:contain">`
+                : productVisual(fastRow, view.categories.indexOf(fastRow.category))}
+            </div>
+            <div>
+              <div class="small muted" style="text-transform:uppercase;letter-spacing:.06em">${esc(fastRow.category)}</div>
+              <h2 style="font-size:1.4rem;margin-top:2px">${esc(fastRow.name)}</h2>
+              <div class="small muted" style="margin-top:4px">Disponible en sistema: <strong style="color:#fff">${fmt(fastRow.total)} uds</strong></div>
+            </div>
+            ${fastRow.issue ? `<div class="notice bad small" style="width:100%">Supera el disponible (${fmt(fastRow.total)} uds). Corrige antes de seguir.</div>` : ''}
+            <div class="row" style="gap:12px;align-items:center;justify-content:center;margin-top:4px">
+              <button type="button" class="btn ghost" data-step-prod="${esc(fastRow.product)}|-1" style="width:56px;height:56px;font-size:1.5rem">−</button>
+              <input type="text" inputmode="numeric" id="fast-count-input" class="inline-num ${fastRow.issue ? 'input-invalid' : ''}" data-final-prod="${esc(fastRow.product)}" value="${fastRow.final ?? ''}" placeholder="0" style="width:128px;height:60px;font-size:1.85rem;font-weight:800;text-align:center">
+              <button type="button" class="btn ghost" data-step-prod="${esc(fastRow.product)}|1" style="width:56px;height:56px;font-size:1.5rem">+</button>
+            </div>
+            <div class="small muted">Digita cuántas unidades <strong>quedaron físicamente</strong> en barra (o 0 si se acabó)</div>
+          </div>
+
+          <div class="between" style="gap:10px;padding-top:8px;border-top:1px solid var(--line)">
+            <button type="button" class="btn ghost" id="btn-fast-prev" ${fastIdx === 0 ? 'disabled' : ''}>← Anterior</button>
+            ${fastIdx < activeSheetRows.length - 1
+              ? `<button type="button" class="btn primary" id="btn-fast-next" style="min-width:150px">Siguiente →</button>`
+              : `<button type="button" class="btn ok-btn" id="btn-sheet-finish">✓ Ver Cuadre y Finalizar →</button>`}
+          </div>
+          <div class="between" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn sm ghost" id="btn-sheet-back-bar">← Volver a Mi Barra</button>
+            ${fastIdx < activeSheetRows.length - 1 ? `<button type="button" class="btn sm ghost" id="btn-sheet-finish">Saltar al Cuadre →</button>` : ''}
+          </div>
+        </div>
       ` : `
-        <div class="between" style="margin-bottom:4px">
+        <div class="between" style="margin-bottom:4px;flex-wrap:wrap;gap:8px">
           <input type="search" id="sheet-search" class="search-input" placeholder="🔎 Buscar producto (ej: corona, old parr, agua)..." value="${esc(uiState.sheetQuery || '')}">
-          <span class="small muted">Digita o usa <strong>− / +</strong> para anotar únicamente cuánto quedó al cierre</span>
+          <div class="row" style="gap:8px">
+            ${editable ? `<button type="button" class="btn sm primary" id="btn-sheet-mode">⚡ Conteo rápido (1 por 1)</button>` : ''}
+            <span class="small muted">Solo productos con movimiento (${activeSheetRows.length})</span>
+          </div>
         </div>
 
         <div class="table-wrap compact-table-wrap">
@@ -2646,13 +2698,8 @@ export function renderSheetView(ctx) {
               </tr>
             </thead>
             <tbody>
-              ${[...s.sheet]
+              ${activeSheetRows
                 .filter(r => !uiState.sheetQuery || r.name.toLowerCase().includes(uiState.sheetQuery.toLowerCase()) || r.category.toLowerCase().includes(uiState.sheetQuery.toLowerCase()))
-                .sort((a, b) => {
-                  const sa = ((a.initial + a.in + a.buy + a.transferIn > 0 || (a.final ?? 0) > 0) ? 1000000 : 0) + Math.max(a.total || 0, a.final || 0)
-                  const sb = ((b.initial + b.in + b.buy + b.transferIn > 0 || (b.final ?? 0) > 0) ? 1000000 : 0) + Math.max(b.total || 0, b.final || 0)
-                  return sb - sa
-                })
                 .map(r => {
                 const st = stockStatus(r.final, r.min, r.warn)
                 const cls = st === 'low' ? 'bad' : st === 'mid' ? 'warn' : 'ok'
@@ -2688,7 +2735,7 @@ export function renderSheetView(ctx) {
             <button type="button" class="btn ghost" id="btn-sheet-back-bar">← Volver a Mi Barra</button>
             <button type="button" class="btn primary" id="btn-sheet-finish">Ver Cuadre y Finalizar Cierre →</button>
           </div>` : ''}
-      `)) : '<div class="empty">No hay jornadas registradas para esta barra.</div>'}
+      `))) : '<div class="empty">No hay jornadas registradas para esta barra.</div>'}
     </div>`
 }
 
@@ -2768,6 +2815,44 @@ export function bindSheetEvents(ctx) {
         body: `${alertInfo.product} quedó en ${alertInfo.qty} uds (mínimo ${alertInfo.min}).`,
         tag: `vb-crit-${prodId}`
       })
+    }
+  }
+
+  const sheetModeBtn = document.getElementById('btn-sheet-mode')
+  if (sheetModeBtn) {
+    sheetModeBtn.onclick = () => {
+      uiState.sheetMode = (uiState.sheetMode || 'fast') === 'fast' ? 'list' : 'fast'
+      rerender()
+    }
+  }
+  const fastPrev = document.getElementById('btn-fast-prev')
+  if (fastPrev) {
+    fastPrev.onclick = () => {
+      uiState.fastIdx = Math.max(0, Number(uiState.fastIdx || 0) - 1)
+      rerender()
+    }
+  }
+  const fastNext = document.getElementById('btn-fast-next')
+  if (fastNext) {
+    fastNext.onclick = () => {
+      const inp = document.getElementById('fast-count-input')
+      if (inp) {
+        const parsed = parseStrictQty(inp.value)
+        if (!parsed.ok) return toast('Dato inválido: solo números enteros positivos (0 o mayor).', true)
+        updateFinalQty(inp.dataset.finalProd, parsed.empty ? 0 : parsed.value)
+      }
+      uiState.fastIdx = Number(uiState.fastIdx || 0) + 1
+      rerender()
+    }
+  }
+  const fastInp = document.getElementById('fast-count-input')
+  if (fastInp) {
+    fastInp.onkeydown = e => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        const nxt = document.getElementById('btn-fast-next') || document.getElementById('btn-sheet-finish')
+        if (nxt) nxt.click()
+      }
     }
   }
 
