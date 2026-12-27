@@ -1612,9 +1612,6 @@ function openStartClosingModal(site, shift, onProceed) {
           <label class="field full">📲 Total transferido (COP)
             <input name="transfersReceived" type="text" inputmode="numeric" value="${esc(draft.transfersReceived)}" placeholder="0" style="font-size:1.15rem;font-weight:800">
           </label>
-          <label class="field full">Referencia bancaria (opcional)
-            <input name="remitRef" value="${esc(draft.remitRef)}" placeholder="Ej: NEQUI-001">
-          </label>
           <label class="field full">📸 Foto del comprobante de transferencia (recomendada · cámara o galería)${shift.cash?.remittance?.proofImage ? ' · ya cargada ✓' : ''}
             <input name="remitProof" type="file" accept="image/*">
           </label>
